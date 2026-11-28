@@ -131,9 +131,26 @@
     }
   }
 
+  function syncThemeColorMeta() {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', document.body.classList.contains('light') ? '#f8f9fc' : '#111318');
+  }
+
   if (localStorage.getItem(LS_THEME) === 'light') {
     document.body.classList.add('light');
   }
+  syncThemeColorMeta();
+
+  const UI_ICONS = {
+    cards: (active) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="${active ? 'currentColor' : 'none'}" fill-opacity="${active ? '0.2' : '0'}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="15" height="13" rx="2.5"/><path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3h11A1.5 1.5 0 0 1 21 4.5v10A1.5 1.5 0 0 1 19.5 16H18" fill="none"/></svg>`,
+    duel: (active) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" ${active ? 'fill="currentColor" fill-opacity="0.22"' : ''}/></svg>`,
+    practice: (active) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" ${active ? 'fill="currentColor" fill-opacity="0.22"' : ''}/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>`,
+    principles: (active) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.3h6c0-1 .3-1.8 1-2.3A7 7 0 0 0 12 2z" ${active ? 'fill="currentColor" fill-opacity="0.22"' : ''}/></svg>`,
+    flame: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2.2c.5 3.1-1.3 5.2-2.7 6.8-1.1 1.2-1.8 2.4-1.8 3.9 0 1.6 1.2 2.9 2.9 2.9 1.9 0 3.2-1.5 3.2-3.5 0-1-.3-2.1-.9-3.1 2.5 1.3 4.3 3.9 4.3 6.9 0 3.9-3.1 6.9-7 6.9s-7-3-7-6.9c0-3.2 1.8-5.9 4.2-8.2 1.8-1.7 3.8-3.4 4.8-5.7z"/></svg>`,
+    gear: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`,
+    rules: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h8"/></svg>`,
+    bolt: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>`
+  };
 
   let swReg = null;
   let swReloading = false;
@@ -548,7 +565,7 @@
       const chipEl = document.getElementById('streak-open-btn');
       const countEl = document.getElementById('streak-count-label');
       if (chipEl) chipEl.classList.remove('cold');
-      if (countEl) countEl.innerHTML = `<span class="streak-fire">🔥</span> ${stats.displayStreak}d`;
+      if (countEl) countEl.innerHTML = `<span class="streak-fire">${UI_ICONS.flame}</span> ${stats.displayStreak}d`;
       const dFire = document.getElementById('drawer-streak-fire');
       const dStreakVal = document.getElementById('drawer-streak-val');
       if (dFire) dFire.classList.remove('cold');
@@ -1398,6 +1415,7 @@
   function toggleTheme() {
     document.body.classList.toggle('light');
     localStorage.setItem(LS_THEME, document.body.classList.contains('light') ? 'light' : 'dark');
+    syncThemeColorMeta();
   }
 
   function cycleFontScale() {
@@ -2001,16 +2019,16 @@
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-            <img src="icon-192.png?v=10" alt="" style="width:26px;height:26px;border-radius:7px;border:1px solid var(--border);flex-shrink:0;" />
+          <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+            <img src="icon-192.png?v=10" alt="" style="width:27px;height:27px;border-radius:9px;flex-shrink:0;" />
             <div class="brand-title">${DATA.appTitle}</div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
             <button class="streak-chip ${stats.studiedToday ? '' : 'cold'}" id="streak-open-btn" title="Study Log & Weakness Radar">
-              <span id="streak-count-label"><span class="streak-fire">🔥</span> ${stats.displayStreak}d</span>
+              <span id="streak-count-label" style="display:inline-flex;align-items:center;gap:4px;"><span class="streak-fire">${UI_ICONS.flame}</span> ${stats.displayStreak}d</span>
             </button>
             <button class="util-btn" id="util-menu-btn" aria-label="Settings and Sync" title="Text size, sync, theme & lock">
-              ⚙
+              ${UI_ICONS.gear}
               <span id="util-sync-dot" class="util-sync-dot ${syncDotClass()}"></span>
             </button>
           </div>
@@ -2023,19 +2041,19 @@
         <nav class="bottom-nav">
           <div class="bottom-nav-inner">
             <button class="nav-tab ${ui.tab === 'cards' ? 'active' : ''}" data-tab="cards">
-              <span style="font-size:18px;">🗂</span>
+              <span class="nav-pill">${UI_ICONS.cards(ui.tab === 'cards')}</span>
               <span>Cards</span>
             </button>
             <button class="nav-tab ${ui.tab === 'duel' || ui.tab === 'triggers' ? 'active' : ''}" data-tab="duel">
-              <span style="font-size:18px;">⚔️</span>
+              <span class="nav-pill">${UI_ICONS.duel(ui.tab === 'duel' || ui.tab === 'triggers')}</span>
               <span>Duel</span>
             </button>
             <button class="nav-tab ${ui.tab === 'quiz' ? 'active' : ''}" data-tab="quiz">
-              <span style="font-size:18px;">🎯</span>
+              <span class="nav-pill">${UI_ICONS.practice(ui.tab === 'quiz')}</span>
               <span>Practice</span>
             </button>
             <button class="nav-tab ${ui.tab === 'principles' ? 'active' : ''}" data-tab="principles">
-              <span style="font-size:18px;">🧠</span>
+              <span class="nav-pill">${UI_ICONS.principles(ui.tab === 'principles')}</span>
               <span>Principles</span>
             </button>
           </div>
@@ -2067,7 +2085,7 @@
     const rightActionHtml = !onResumeDeck
       ? `<button class="icon-btn" id="jump-current-btn" style="padding:8px 10px;font-size:12.5px;border-color:var(--primary);color:var(--primary);">▶ ${DATA.decks[resumeTarget.deckIdx].days}</button>`
       : (deckAllDone && nextDeckExists
-          ? `<button class="icon-btn" id="next-deck-btn" style="background:var(--success);border-color:var(--success);color:#fff;font-size:12.5px;padding:8px 10px;">Next: ${DATA.decks[ui.deckIdx + 1].days} →</button>`
+          ? `<button class="icon-btn" id="next-deck-btn" style="background:var(--success);border-color:var(--success);color:var(--success-fg);font-size:12.5px;padding:8px 12px;">Next: ${DATA.decks[ui.deckIdx + 1].days} →</button>`
           : '');
 
     const selectorBarHtml = `
@@ -2183,7 +2201,7 @@
           <span class="dropdown-caret">▾</span>
         </button>
         ${comboHtml}
-        <button class="icon-btn" id="toggle-duel-rules-btn" style="padding:8.5px 11px;font-size:13.5px;font-weight:700;">📜 Rules</button>
+        <button class="icon-btn" id="toggle-duel-rules-btn" style="padding:8.5px 13px;font-size:13.5px;font-weight:600;color:var(--muted);">${UI_ICONS.rules}<span>Rules</span></button>
       </div>
     `;
 
@@ -2280,7 +2298,7 @@
 
     const feedbackHtml = answered
       ? `
-        <div class="duel-feedback" id="duel-feedback-box" style="cursor:pointer;border-color:${picked === d.ans ? 'var(--success)' : 'var(--warn)'};">
+        <div class="duel-feedback" id="duel-feedback-box" style="cursor:pointer;border-left-color:${picked === d.ans ? 'var(--success)' : 'var(--warn)'};">
           <strong style="color:${picked === d.ans ? 'var(--success)' : 'var(--warn)'};">${picked === d.ans ? '✓ Spot on:' : '💡 Quick rule:'}</strong>
           <span style="margin-left:4px;">${fmtText(d.why)}</span>
           ${masteryNoteHtml}
@@ -2385,7 +2403,7 @@
       ? (secComplete
           ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-radius:15px;background:var(--success-bg);border:1px solid var(--success);">
                <span style="font-size:14px;font-weight:800;color:var(--success);">✓ ${ui.trigFilter} Rules Complete (${secDoneCnt}/${secScope.length})</span>
-               ${nextSec ? `<button class="icon-btn" id="next-trigsec-btn" style="background:var(--success);border-color:var(--success);color:#fff;padding:7px 11px;font-size:13px;">Next: ${nextSec} →</button>` : ''}
+               ${nextSec ? `<button class="icon-btn" id="next-trigsec-btn" style="background:var(--success);border-color:var(--success);color:var(--success-fg);padding:7px 12px;font-size:13px;">Next: ${nextSec} →</button>` : ''}
              </div>`
           : `<button class="sec-btn" id="mark-rules-inline-btn" style="padding:12px;font-size:14.5px;">✓ Mark All ${ui.trigFilter} Rules Done (${secDoneCnt}/${secScope.length})</button>`)
       : '';
@@ -2396,8 +2414,8 @@
 
     return `
       <div class="selector-bar">
-        <button class="icon-btn" id="toggle-duel-rules-btn" style="padding:8.5px 11px;font-size:13.5px;font-weight:800;border-color:var(--primary);color:var(--primary);">⚔️ Duel</button>
-        <input id="trig-search" class="text-input" placeholder="Search 50 rules..." value="${ui.trigSearch.replace(/"/g, '&quot;')}" style="flex:1;min-width:0;padding:8.5px 12px;font-size:15px;border-radius:12px;" />
+        <button class="icon-btn" id="toggle-duel-rules-btn" style="padding:8.5px 13px;font-size:13.5px;font-weight:700;background:var(--primary-soft);border-color:transparent;color:var(--primary-soft-fg);">${UI_ICONS.bolt}<span>Duel</span></button>
+        <input id="trig-search" class="text-input" placeholder="Search ${DATA.triggers.length} rules..." value="${ui.trigSearch.replace(/"/g, '&quot;')}" style="flex:1;min-width:0;padding:8.5px 14px;font-size:14.5px;border-radius:999px;" />
         <button class="dropdown-btn" id="open-trig-picker" style="flex:0 0 auto;width:auto;${secComplete ? 'border-color:rgba(16,185,129,0.6);color:var(--success);' : ''}">
           <span class="dropdown-btn-label">${dropLabel}</span>
           <span class="dropdown-caret">▾</span>
