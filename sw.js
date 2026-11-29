@@ -1,13 +1,13 @@
-const CACHE_NAME = 'cadence-v40';
+const CACHE_NAME = 'cadence-v41';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './vault.json',
-  './manifest.webmanifest?v=10',
-  './icon-192.png?v=10',
-  './icon-512.png?v=10'
+  './manifest.webmanifest?v=11',
+  './icon-192.png?v=11',
+  './icon-512.png?v=11'
 ];
 
 self.addEventListener('install', event => {
