@@ -1252,10 +1252,11 @@
         if (typeof saved.duelFilter === 'string') {
           ui.duelFilter = saved.duelFilter;
         }
-        // Only restore un-mastered Chill Round items; if any were mastered, deal fresh no-repeat round
+        // Only restore un-mastered Chill Round items that still exist; if any were mastered or replaced, deal fresh no-repeat round
         if (ui.duelFilter === 'ROUND10') {
           if (Array.isArray(saved.duelRoundIds) && saved.duelRoundIds.length) {
-            const unmastered = saved.duelRoundIds.filter(id => !progress.doneDuels[id] || !!progress.trickyDuels[id]);
+            const validDuelIds = new Set(((DATA && Array.isArray(DATA.duels)) ? DATA.duels : []).map(d => d.id));
+            const unmastered = saved.duelRoundIds.filter(id => validDuelIds.has(id) && (!progress.doneDuels[id] || !!progress.trickyDuels[id]));
             if (unmastered.length === saved.duelRoundIds.length && unmastered.length > 0) {
               ui.duelRoundIds = unmastered;
             } else {
