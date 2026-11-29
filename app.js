@@ -133,7 +133,7 @@
 
   function syncThemeColorMeta() {
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', document.body.classList.contains('light') ? '#f8f9fc' : '#111318');
+    if (meta) meta.setAttribute('content', document.body.classList.contains('light') ? '#f8f9fc' : '#0a0c10');
   }
 
   if (localStorage.getItem(LS_THEME) === 'light') {
@@ -565,7 +565,7 @@
       const chipEl = document.getElementById('streak-open-btn');
       const countEl = document.getElementById('streak-count-label');
       if (chipEl) chipEl.classList.remove('cold');
-      if (countEl) countEl.innerHTML = `<span class="streak-fire">${UI_ICONS.flame}</span> ${stats.displayStreak}d`;
+      if (countEl) countEl.innerHTML = `<span class="streak-fire">🔥</span> ${stats.displayStreak}d`;
       const dFire = document.getElementById('drawer-streak-fire');
       const dStreakVal = document.getElementById('drawer-streak-val');
       if (dFire) dFire.classList.remove('cold');
@@ -2025,7 +2025,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:7px;flex-shrink:0;">
             <button class="streak-chip ${stats.studiedToday ? '' : 'cold'}" id="streak-open-btn" title="Study Log & Weakness Radar">
-              <span id="streak-count-label" style="display:inline-flex;align-items:center;gap:4px;"><span class="streak-fire">${UI_ICONS.flame}</span> ${stats.displayStreak}d</span>
+              <span id="streak-count-label" style="display:inline-flex;align-items:center;gap:4px;"><span class="streak-fire">🔥</span> ${stats.displayStreak}d</span>
             </button>
             <button class="util-btn" id="util-menu-btn" aria-label="Settings and Sync" title="Text size, sync, theme & lock">
               ${UI_ICONS.gear}

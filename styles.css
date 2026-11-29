@@ -1,26 +1,27 @@
 :root {
-  --bg: #111318;
-  --surface: #1b1f27;
-  --surface-2: #242934;
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #e3e7f0;
-  --muted: #9aa3b5;
-  --primary: #a8c7fa;
-  --primary-fg: #062e6f;
-  --primary-soft: #004a77;
-  --primary-soft-fg: #c2e7ff;
-  --primary-tint: rgba(168, 199, 250, 0.14);
-  --success: #6dd58c;
-  --success-fg: #072914;
-  --success-bg: rgba(109, 213, 140, 0.13);
-  --danger: #f2b8b5;
-  --danger-fg: #601410;
-  --danger-bg: rgba(242, 184, 181, 0.13);
-  --warn: #f5c26b;
-  --warn-fg: #3e2700;
-  --warn-bg: rgba(245, 194, 107, 0.14);
-  --nav-bg: #171a21;
-  --dock-shadow: 0 -6px 18px rgba(0, 0, 0, 0.28);
+  --bg: #0a0c10;
+  --surface: #151922;
+  --surface-2: #1f2532;
+  --border: rgba(255, 255, 255, 0.11);
+  --card-sheen: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 4px 14px rgba(0, 0, 0, 0.24);
+  --text: #f5f7fb;
+  --muted: #a6b2c6;
+  --primary: #8ab4f8;
+  --primary-fg: #041e49;
+  --primary-soft: #0842a0;
+  --primary-soft-fg: #d3e3fd;
+  --primary-tint: rgba(138, 180, 248, 0.15);
+  --success: #5fd68a;
+  --success-fg: #052612;
+  --success-bg: rgba(95, 214, 138, 0.13);
+  --danger: #f5a6a2;
+  --danger-fg: #5c120e;
+  --danger-bg: rgba(245, 166, 162, 0.14);
+  --warn: #f7be59;
+  --warn-fg: #3b2400;
+  --warn-bg: rgba(247, 190, 89, 0.15);
+  --nav-bg: #10131a;
+  --dock-shadow: 0 -6px 18px rgba(0, 0, 0, 0.34);
   --fs-bump: 2px;
 }
 
@@ -33,6 +34,7 @@ body.light {
   --surface: #ffffff;
   --surface-2: #eef2f9;
   --border: rgba(15, 23, 42, 0.08);
+  --card-sheen: 0 1px 3px rgba(15, 23, 42, 0.04);
   --text: #1a1c20;
   --muted: #5b6374;
   --primary: #0b57d0;
@@ -448,6 +450,7 @@ html, body {
   overscroll-behavior-y: contain;
   background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: var(--card-sheen);
   border-radius: 22px;
   padding: 18px 18px;
   display: flex;
@@ -459,17 +462,17 @@ html, body {
 }
 
 .flashcard.card-done {
-  border-color: rgba(109, 213, 140, 0.45);
+  border-color: rgba(95, 214, 138, 0.45);
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4.5px 10px;
+  padding: 4.5px 11px;
   border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
+  background: var(--primary-tint);
+  color: var(--primary);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -486,6 +489,7 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3.5px solid var(--primary);
+  box-shadow: var(--card-sheen);
   padding: 13px 15px;
   border-radius: 18px;
   font-size: calc(15.5px + var(--fs-bump));
@@ -619,6 +623,7 @@ html, body {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
+  box-shadow: var(--card-sheen);
   border-radius: 16px;
   padding: 12px 13px;
   font-size: calc(15.5px + var(--fs-bump));
@@ -1424,6 +1429,7 @@ html, body {
 .duel-prompt-card {
   background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: var(--card-sheen);
   border-radius: 22px;
   padding: 22px 20px;
   display: flex;
@@ -1437,7 +1443,7 @@ html, body {
 }
 
 .duel-prompt-card.done-card {
-  border-color: rgba(109, 213, 140, 0.36);
+  border-color: rgba(95, 214, 138, 0.36);
 }
 
 .duel-prompt-text {
@@ -1458,6 +1464,7 @@ html, body {
 .duel-tile {
   background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: var(--card-sheen);
   border-radius: 22px;
   padding: 15px 15px;
   min-height: 100px;
@@ -1502,6 +1509,7 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3.5px solid var(--border);
+  box-shadow: var(--card-sheen);
   border-radius: 18px;
   padding: 13px 15px;
   font-size: calc(15px + var(--fs-bump) * 0.6);
