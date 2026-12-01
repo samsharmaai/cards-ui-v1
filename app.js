@@ -2318,16 +2318,12 @@
       }
     }
 
-    const topicPart = d.topic ? ` • ${fmtText(d.topic)}` : '';
-    const retryTag = isTricky && !answered ? ` • 🔁 Retry (${st.streak}/2)` : '';
-
     return `
       ${topBarHtml}
       <div class="card-dots">${dotsHtml}</div>
 
       <div class="duel-stage">
         <div class="duel-prompt-card ${isMastered ? 'done-card' : ''}" id="duel-prompt-box">
-          <span class="badge" style="${isMastered ? 'color:var(--success);' : (isTricky ? 'color:var(--warn);' : '')}">${isMastered ? '✓ ' : ''}${d.sec}${topicPart} • ${ui.duelIdx + 1}/${list.length}${retryTag}</span>
           <div class="duel-prompt-text">${fmtText(d.prompt)}</div>
         </div>
 
@@ -2534,9 +2530,6 @@
       ? `<button class="success-btn" id="next-qsec-btn">✓ Done • ${nextQuizSec} →</button>`
       : `<button class="primary-btn" id="q-next" ${ui.qIdx === qs.length - 1 ? 'disabled' : ''}>Next →</button>`;
 
-    const qTopicPart = q.topic ? ` • ${fmtText(q.topic)}` : '';
-    const qRetryBadge = isActiveMissed ? ` • 🔁 Retry (${qStat.streak}/2)` : '';
-
     return `
       <div class="selector-bar">
         <button class="dropdown-btn" id="open-quiz-picker" style="${setComplete ? 'border-color:rgba(16,185,129,0.6);' : ''}">
@@ -2552,10 +2545,7 @@
       ${qProgressHtml}
 
       <div class="flat-scroll-card" id="quiz-card-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="badge" style="${isActiveMissed ? 'color:var(--warn);' : ''}">${q.sec}${qTopicPart}${qRetryBadge}</span>
-          ${multi ? `<span class="badge" style="color:var(--primary);border-color:var(--primary);">Choose ${reqCount}</span>` : ''}
-        </div>
+        ${multi ? `<div style="display:flex;justify-content:flex-end;"><span class="badge" style="color:var(--primary);border-color:var(--primary);">Choose ${reqCount}</span></div>` : ''}
         <div class="quiz-q">${fmtText(q.q)}</div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           ${optsHtml}
