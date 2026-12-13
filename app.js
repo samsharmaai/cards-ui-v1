@@ -51,6 +51,16 @@
     return 'A+';
   }
 
+  function escHtml(raw) {
+    if (raw === null || raw === undefined) return '';
+    return String(raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function fmtText(raw) {
     if (raw === null || raw === undefined) return '';
     return String(raw)
@@ -96,7 +106,17 @@
     syncMsg: '',
     lastSyncedAt: 0,
     picker: null,
-    showArchivedDecks: false
+    showArchivedDecks: false,
+    showQueueDrawer: false,
+    showAiDrawer: false,
+    queueTab: 'card',
+    selectedText: '',
+    aiGenerating: false,
+    aiStatus: '',
+    aiStatusKind: '',
+    aiShowKey: false,
+    aiExpandToFive: false,
+    queueCustomInput: ''
   };
 
   applyFontScale(ui.fontScale);
@@ -104,8 +124,9 @@
   function saveUiState() {
     if (!DATA) return;
     try {
-      const curDeckId = (typeof ui.deckIdx === 'number' && DATA.decks && DATA.decks[ui.deckIdx])
-        ? DATA.decks[ui.deckIdx].id
+      const decks = getAllDecks();
+      const curDeckId = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx])
+        ? decks[ui.deckIdx].id
         : null;
       localStorage.setItem(LS_UI, JSON.stringify({
         tab: ui.tab,
@@ -232,6 +253,15 @@
       qMeta: parsed.qMeta || {},
       dayMeta: parsed.dayMeta || {},
       itemStats: parsed.itemStats || {},
+      termQueue: Array.isArray(parsed.termQueue) ? parsed.termQueue : [],
+      termQueueUpdatedAt: parsed.termQueueUpdatedAt || 0,
+      customDecks: Array.isArray(parsed.customDecks) ? parsed.customDecks : [],
+      deletedCustomDecks: parsed.deletedCustomDecks || {},
+      aiConfig: {
+        key: (parsed.aiConfig && typeof parsed.aiConfig.key === 'string') ? parsed.aiConfig.key : '',
+        model: (parsed.aiConfig && typeof parsed.aiConfig.model === 'string') ? parsed.aiConfig.model : '',
+        updatedAt: (parsed.aiConfig && parsed.aiConfig.updatedAt) || 0
+      },
       lastDeckIdx: parsed.lastDeckIdx || 0,
       lastCardIdx: parsed.lastCardIdx || 0
     };
@@ -386,6 +416,60 @@
         lastMissAt: Math.max(sa.lastMissAt || 0, sb.lastMissAt || 0)
       };
     });
+
+    // Timestamp-aware merge for Deep-Dive Term Queue
+    const qaAt = a.termQueueUpdatedAt || 0;
+    const qbAt = b.termQueueUpdatedAt || 0;
+    if (qaAt > qbAt) {
+      out.termQueue = a.termQueue.map(x => ({ ...x }));
+      out.termQueueUpdatedAt = qaAt;
+    } else if (qbAt > qaAt) {
+      out.termQueue = b.termQueue.map(x => ({ ...x }));
+      out.termQueueUpdatedAt = qbAt;
+    } else {
+      const seenT = new Set();
+      const mergedQ = [];
+      [...a.termQueue, ...b.termQueue].forEach(item => {
+        if (!item || !item.term) return;
+        const norm = item.term.trim().toLowerCase();
+        if (!norm || seenT.has(norm)) return;
+        seenT.add(norm);
+        mergedQ.push({ ...item });
+      });
+      out.termQueue = mergedQ;
+      out.termQueueUpdatedAt = qaAt;
+    }
+
+    // Tombstone-aware union merge for custom generated decks
+    Object.keys({ ...a.deletedCustomDecks, ...b.deletedCustomDecks }).forEach(id => {
+      const ts = Math.max(a.deletedCustomDecks[id] || 0, b.deletedCustomDecks[id] || 0);
+      if (ts > 0) out.deletedCustomDecks[id] = ts;
+    });
+    const deckMap = {};
+    [...a.customDecks, ...b.customDecks].forEach(dk => {
+      if (!dk || !dk.id || !Array.isArray(dk.cards)) return;
+      const delTs = out.deletedCustomDecks[dk.id] || 0;
+      if (delTs && delTs >= (dk.createdAt || 0)) return;
+      if (!deckMap[dk.id] || (dk.createdAt || 0) >= (deckMap[dk.id].createdAt || 0)) {
+        deckMap[dk.id] = { ...dk, cards: dk.cards.map(c => ({ ...c })) };
+      }
+    });
+    out.customDecks = Object.values(deckMap).sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
+
+    // Timestamp-aware merge for encrypted AI generator settings
+    const aiA = a.aiConfig || { key: '', model: '', updatedAt: 0 };
+    const aiB = b.aiConfig || { key: '', model: '', updatedAt: 0 };
+    if ((aiA.updatedAt || 0) > (aiB.updatedAt || 0)) {
+      out.aiConfig = { ...aiA };
+    } else if ((aiB.updatedAt || 0) > (aiA.updatedAt || 0)) {
+      out.aiConfig = { ...aiB };
+    } else {
+      out.aiConfig = {
+        key: aiA.key || aiB.key || '',
+        model: aiA.model || aiB.model || '',
+        updatedAt: aiA.updatedAt || aiB.updatedAt || 0
+      };
+    }
 
     return out;
   }
@@ -599,10 +683,393 @@
     return deck.cards.filter(c => !!progress.doneCards[c.id]).length;
   }
 
+  function getAllDecks() {
+    if (!DATA || !Array.isArray(DATA.decks)) return [];
+    const baseActive = DATA.decks.filter(d => !d.archived).map(d => ({ ...d }));
+    const baseArchived = DATA.decks.filter(d => !!d.archived);
+    const tombstones = (progress && progress.deletedCustomDecks) || {};
+    const customs = ((progress && Array.isArray(progress.customDecks)) ? progress.customDecks : [])
+      .filter(dk => dk && dk.id && Array.isArray(dk.cards) && dk.cards.length > 0 && !(tombstones[dk.id] && tombstones[dk.id] >= (dk.createdAt || 0)))
+      .slice()
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    const mergedActive = baseActive.slice();
+    const insertedCountAfter = {};
+    customs.forEach(cd => {
+      const copy = { ...cd, custom: true, archived: false };
+      if (cd.afterDeckId) {
+        const anchorIdx = mergedActive.findIndex(d => d.id === cd.afterDeckId);
+        if (anchorIdx !== -1) {
+          const offset = insertedCountAfter[cd.afterDeckId] || 0;
+          mergedActive.splice(anchorIdx + 1 + offset, 0, copy);
+          insertedCountAfter[cd.afterDeckId] = offset + 1;
+          return;
+        }
+      }
+      mergedActive.push(copy);
+    });
+
+    const useFpNum = baseActive.length > 0 && /^FP\s+\d+/.test(baseActive[0].days || '');
+    const numberedActive = mergedActive.map((d, idx) => (
+      useFpNum ? { ...d, days: `FP ${idx + 1}` } : d
+    ));
+
+    return [...numberedActive, ...baseArchived];
+  }
+
+  function getAiSettings() {
+    const raw = (DATA && DATA.aiSettings) || {};
+    const models = Array.isArray(raw.models) ? raw.models : [];
+    const defaultModel = raw.defaultModel || (models[0] && models[0].id) || '';
+    const savedModel = (progress && progress.aiConfig && progress.aiConfig.model) || '';
+    const validSaved = models.some(m => m.id === savedModel) ? savedModel : defaultModel;
+    return {
+      apiBase: raw.apiBase || '',
+      studioUrl: raw.studioUrl || '',
+      models,
+      defaultModel,
+      activeModel: validSaved,
+      deepDivePrompt: raw.deepDivePrompt || 'Generate concise first-principles flashcards with everyday analogies and plain-English explanations.'
+    };
+  }
+
+  function hasAiKey() {
+    return !!(progress && progress.aiConfig && progress.aiConfig.key && progress.aiConfig.key.trim().length > 10);
+  }
+
+  function isTermQueued(term) {
+    const norm = String(term || '').trim().toLowerCase();
+    if (!norm || !progress || !Array.isArray(progress.termQueue)) return false;
+    return progress.termQueue.some(item => (item.term || '').trim().toLowerCase() === norm);
+  }
+
+  function addQueuedTerm(rawTerm, card, deck) {
+    const clean = String(rawTerm || '').replace(/\s+/g, ' ').replace(/^[\s"'`•\-–—:;,.!?()]+|[\s"'`•\-–—:;,.!?()]+$/g, '').trim();
+    if (clean.length < 2) return false;
+    const term = clean.slice(0, 64);
+    if (isTermQueued(term)) return false;
+    if (!Array.isArray(progress.termQueue)) progress.termQueue = [];
+    const snippet = card ? `${card.q || ''} ${(card.tip || '')}`.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+    progress.termQueue.push({
+      id: `tq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      term,
+      sourceDeckId: deck ? deck.id : '',
+      sourceDeckLabel: deck ? deck.days : '',
+      sourceCardId: card ? card.id : '',
+      sourceContext: snippet,
+      addedAt: Date.now()
+    });
+    progress.termQueueUpdatedAt = Date.now();
+    saveProgress(true);
+    return true;
+  }
+
+  function toggleQueuedTerm(rawTerm, card, deck) {
+    const norm = String(rawTerm || '').trim().toLowerCase();
+    if (!norm) return;
+    if (!Array.isArray(progress.termQueue)) progress.termQueue = [];
+    const idx = progress.termQueue.findIndex(item => (item.term || '').trim().toLowerCase() === norm);
+    if (idx !== -1) {
+      progress.termQueue.splice(idx, 1);
+      progress.termQueueUpdatedAt = Date.now();
+      saveProgress(true);
+    } else {
+      addQueuedTerm(rawTerm, card, deck);
+    }
+  }
+
+  function removeQueuedTerm(id) {
+    if (!Array.isArray(progress.termQueue)) return;
+    progress.termQueue = progress.termQueue.filter(item => item.id !== id);
+    progress.termQueueUpdatedAt = Date.now();
+    saveProgress(true);
+  }
+
+  function clearTermQueue() {
+    progress.termQueue = [];
+    progress.termQueueUpdatedAt = Date.now();
+    saveProgress(true);
+  }
+
+  function extractCardTerms(card) {
+    if (!card) return [];
+    const seen = new Set();
+    const out = [];
+    const stopPhrases = new Set([
+      'what it is', 'how it works', 'why it matters', 'the catch', 'the problem',
+      'the core problem', 'the analogy', 'the fix', 'the real fix', 'the magic',
+      'the trade-off', 'the tradeoff', 'the result', 'the handoff', 'the diagnosis',
+      'key reality', 'its superpower', 'its ceiling', 'why mixed', 'the right way',
+      'bonus', 'without prefetching', 'with prefetching', 'serving', 'training',
+      'fix', 'result', 'step 1', 'step 2', 'step 3', 'way 1', 'way 2', 'way 3',
+      'pattern 1', 'pattern 2', 'pattern 3'
+    ]);
+    const stopAcronyms = new Set([
+      'IS', 'IN', 'ON', 'AT', 'BY', 'AS', 'AN', 'OR', 'IT', 'IF', 'SO', 'DO',
+      'UP', 'NO', 'TO', 'OF', 'VS', 'OK', 'MB', 'GB', 'TB', 'KB', 'MS', 'HR',
+      'THE', 'AND', 'FOR', 'NOT', 'YOU', 'ALL', 'ANY', 'ONE', 'TWO', 'NEW',
+      'NOW', 'OUT', 'USE', 'CAN', 'ARE', 'BUT', 'HOW', 'WHY', 'WHO', 'WHEN',
+      'WITH', 'ONLY', 'NEVER', 'ALWAYS', 'FIRST', 'LAST', 'SAME', 'MOST',
+      'JUST', 'MORE', 'LESS', 'EACH', 'BOTH', 'INTO', 'OVER', 'FROM', 'THAT',
+      'THIS', 'YOUR', 'THEM', 'THEY', 'HERE', 'ALSO', 'EVEN', 'LIKE', 'VERY',
+      'MUST', 'WILL', 'NEED', 'FAST', 'ZERO', 'HUGE', 'TINY', 'REAL', 'LIVE',
+      'FREE', 'AUTO', 'BEST', 'FULL', 'HALF', 'HIGH', 'LOW', 'BIG', 'OLD',
+      'WORSE', 'WINS', 'TRAP', 'COST', 'TIME', 'DATA', 'CODE', 'STEP', 'CARD',
+      'BRAIN', 'DATASET', 'AFTER', 'BEFORE', 'WHILE', 'WHERE', 'WHICH', 'RIGHT',
+      'WRONG', 'ALREADY', 'EXACT', 'EXACTLY', 'EVERY', 'SINGLE', 'SIMPLE',
+      'SUPER', 'CHEAP', 'QUICK', 'SMALL', 'LARGE', 'HEAVY', 'LIGHT', 'CLEAN',
+      'SAFE', 'OPEN', 'NEXT', 'BACK', 'DOWN', 'STOP', 'WAIT', 'SAVE', 'LOAD',
+      'READ', 'MAKE', 'KEEP', 'SKIP', 'HOLD', 'SPLIT', 'PACK', 'FEED', 'PULL',
+      'PUSH', 'ERROR', 'NONE', 'TRUE', 'FALSE'
+    ]);
+
+    const pushCandidate = raw => {
+      let s = String(raw || '')
+        .replace(/^(\d+\.\s*|step\s+\d+\s*[—\-:]\s*|way\s+\d+\s*[—\-:]\s*)/i, '')
+        .replace(/\s*\([^)]*\)\s*/g, ' ')
+        .replace(/[:;,.!?—\-]+$/g, '')
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (s.includes(' — ')) s = s.split(' — ')[0].trim();
+      if (s.includes(' vs. ') || s.includes(' vs ')) return;
+      if (s.length < 2 || s.length > 34) return;
+      const lower = s.toLowerCase();
+      if (stopPhrases.has(lower)) return;
+      if (/analogy$/i.test(s)) return;
+      if (/^(what|why|how|when|where|step|way|pattern|problem)\b/i.test(s)) return;
+      if (/^\d/.test(s)) return;
+      if (seen.has(lower)) return;
+      seen.add(lower);
+      out.push(s);
+    };
+
+    const fullText = `${card.q || ''}\n${card.a || ''}\n${card.tip || ''}`;
+    const boldRe = /\*\*([^*\n]+)\*\*/g;
+    let m;
+    while ((m = boldRe.exec(card.a || '')) !== null) {
+      pushCandidate(m[1]);
+    }
+
+    const tokenRe = /\b([A-Z]{2,}[0-9A-Z\-]*|[A-Z]{1,2}[a-z]+[A-Z][A-Za-z0-9]*)\b/g;
+    while ((m = tokenRe.exec(fullText)) !== null) {
+      const tok = m[1];
+      if (tok.length >= 2 && tok.length <= 16 && !stopAcronyms.has(tok.toUpperCase())) {
+        pushCandidate(tok);
+      }
+    }
+
+    return out.slice(0, 10);
+  }
+
+  function resolveQueueAnchorDeck() {
+    const decks = getAllDecks();
+    const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx] && !decks[ui.deckIdx].archived)
+      ? decks[ui.deckIdx]
+      : null;
+    if (curDeck) return curDeck;
+    const lastQueued = progress.termQueue && progress.termQueue[progress.termQueue.length - 1];
+    if (lastQueued && lastQueued.sourceDeckId) {
+      const found = decks.find(d => d.id === lastQueued.sourceDeckId && !d.archived);
+      if (found) return found;
+    }
+    const active = decks.filter(d => !d.archived);
+    return active[0] || decks[0] || null;
+  }
+
+  function buildChatCopyText(anchorDeck) {
+    const queue = progress.termQueue || [];
+    const afterLabel = anchorDeck ? `${anchorDeck.days} (${anchorDeck.title})` : 'my current deck';
+    const nextNumMatch = anchorDeck && /^FP\s+(\d+)/.exec(anchorDeck.days || '');
+    const nextLabel = nextNumMatch ? `new FP ${Number(nextNumMatch[1]) + 1}` : 'the next deck';
+    const count = (queue.length <= 2 && ui.aiExpandToFive) ? 5 : queue.length;
+    const lines = queue.map((item, idx) => {
+      const src = item.sourceDeckLabel ? ` [from ${item.sourceDeckLabel}]` : '';
+      return `${idx + 1}. ${item.term}${src}`;
+    });
+    return `Insert a ${nextLabel} (${count} first-principles cards with plain-English analogies) right after ${afterLabel} going deeper into these queued terms:\n${lines.join('\n')}`;
+  }
+
+  function deleteCustomDeck(deckId) {
+    if (!deckId) return;
+    if (!progress.deletedCustomDecks) progress.deletedCustomDecks = {};
+    progress.deletedCustomDecks[deckId] = Date.now();
+    progress.customDecks = (progress.customDecks || []).filter(d => d.id !== deckId);
+    saveProgress(true);
+    const decks = getAllDecks();
+    if (typeof ui.deckIdx === 'number' && (!decks[ui.deckIdx] || decks[ui.deckIdx].id === deckId)) {
+      const target = findCurrentTarget();
+      ui.deckIdx = target.deckIdx;
+      ui.cardIdx = target.cardIdx;
+      ui.flipped = false;
+    }
+    renderApp();
+  }
+
+  async function generateCustomDeckFromQueue() {
+    if (ui.aiGenerating) return;
+    const queue = (progress.termQueue || []).slice();
+    if (!queue.length) return;
+    if (!hasAiKey()) {
+      ui.showQueueDrawer = false;
+      ui.showAiDrawer = true;
+      ui.aiStatus = 'Add your personal API key once to enable instant 1-tap deck creation.';
+      ui.aiStatusKind = '';
+      renderApp();
+      return;
+    }
+    if (navigator.onLine === false) {
+      ui.aiStatus = 'You appear to be offline. Reconnect or use Copy Queue for Chat.';
+      ui.aiStatusKind = 'err';
+      renderApp();
+      return;
+    }
+
+    const aiCfg = getAiSettings();
+    const apiKey = progress.aiConfig.key.trim();
+    const model = aiCfg.activeModel;
+    const anchorDeck = resolveQueueAnchorDeck();
+    const targetCount = (queue.length <= 2 && ui.aiExpandToFive) ? 5 : Math.min(queue.length, 10);
+
+    ui.aiGenerating = true;
+    ui.aiStatus = `Creating ${targetCount} first-principles ${targetCount === 1 ? 'card' : 'cards'}...`;
+    ui.aiStatusKind = 'busy';
+    renderApp();
+
+    try {
+      const termListText = queue.map((item, idx) => {
+        const ctx = item.sourceContext ? ` — context: ${item.sourceContext}` : '';
+        return `${idx + 1}. "${item.term}"${ctx}`;
+      }).join('\n');
+
+      const countRule = (queue.length <= 2 && ui.aiExpandToFive)
+        ? `Create exactly 5 progressive, bite-sized cards breaking these ${queue.length} topic(s) down from literal zero into 5 distinct mental building blocks.`
+        : `Create exactly ${targetCount} cards — one dedicated deep-dive card for each queued term in order.`;
+
+      const userPrompt = `The learner highlighted these terms while studying ${anchorDeck ? `${anchorDeck.days}: ${anchorDeck.title}` : 'their cards'}:\n${termListText}\n\n${countRule}\nRemember: everyday analogy first, zero assumed jargon, define every acronym, 75-115 words per card back separated into 2-3 short bold-headed paragraphs using \\n\\n, zero backticks, and a sharp causal Key Rule tip. Return strictly valid JSON.`;
+
+      const url = `${aiCfg.apiBase}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: aiCfg.deepDivePrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.45
+          }
+        })
+      });
+
+      if (!res.ok) {
+        let errDetail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.error && errJson.error.message) errDetail = errJson.error.message;
+        } catch (_) {}
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          throw new Error(`API key rejected (${res.status}). Check your key in Settings → AI Deck Key.`);
+        }
+        if (res.status === 429) {
+          throw new Error('Rate limit hit (429). Wait a few seconds and tap again, or switch models in AI Deck Key.');
+        }
+        throw new Error(errDetail);
+      }
+
+      const body = await res.json();
+      const rawText = body && body.candidates && body.candidates[0] && body.candidates[0].content &&
+        body.candidates[0].content.parts && body.candidates[0].content.parts.map(p => p.text || '').join('');
+      if (!rawText) throw new Error('Empty response received from generator.');
+
+      const cleanedJson = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const parsed = JSON.parse(cleanedJson);
+      if (!parsed || !Array.isArray(parsed.cards) || !parsed.cards.length) {
+        throw new Error('Generated response did not include any valid cards.');
+      }
+
+      const now = Date.now();
+      const stripTicks = s => String(s || '').replace(/`/g, '').trim();
+      const cards = parsed.cards.slice(0, 10).map((c, idx) => ({
+        id: `cc_${now}_${idx + 1}`,
+        tag: stripTicks(c.tag || `Deep Dive • ${queue[Math.min(idx, queue.length - 1)].term}`).slice(0, 36),
+        q: stripTicks(c.q || `What is ${queue[Math.min(idx, queue.length - 1)].term}?`),
+        a: stripTicks(c.a || ''),
+        tip: stripTicks(c.tip || '')
+      })).filter(c => c.q && c.a);
+
+      if (!cards.length) throw new Error('No readable cards were produced. Please try again.');
+
+      const fallbackTitle = `Deep Dive: ${queue.slice(0, 3).map(x => x.term).join(', ')}`.slice(0, 44);
+      const newDeck = {
+        id: `cd_${now}`,
+        afterDeckId: anchorDeck ? anchorDeck.id : '',
+        phase: 'Deep Dive • Custom Checkpoint',
+        title: stripTicks(parsed.title || fallbackTitle).slice(0, 52),
+        domain: (anchorDeck && anchorDeck.domain) || 'Custom Deep Dive',
+        custom: true,
+        archived: false,
+        createdAt: now,
+        cards
+      };
+
+      if (!Array.isArray(progress.customDecks)) progress.customDecks = [];
+      progress.customDecks.push(newDeck);
+      progress.termQueue = [];
+      progress.termQueueUpdatedAt = now;
+      saveProgress(true);
+
+      const allDecks = getAllDecks();
+      const newIdx = allDecks.findIndex(d => d.id === newDeck.id);
+      ui.deckIdx = newIdx !== -1 ? newIdx : 0;
+      ui.cardIdx = 0;
+      ui.flipped = false;
+      ui.selectedText = '';
+      ui.aiGenerating = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      ui.showQueueDrawer = false;
+      renderApp();
+    } catch (err) {
+      ui.aiGenerating = false;
+      ui.aiStatus = `Generation failed: ${err && err.message ? err.message : 'Unexpected error'}`;
+      ui.aiStatusKind = 'err';
+      renderApp();
+    }
+  }
+
+  async function testAiKeyConnection(keyVal, modelVal) {
+    const key = String(keyVal || '').trim();
+    if (!key) {
+      ui.aiStatus = 'Paste an API key first.';
+      ui.aiStatusKind = 'err';
+      renderApp();
+      return;
+    }
+    const aiCfg = getAiSettings();
+    const model = modelVal || aiCfg.activeModel;
+    ui.aiStatus = 'Checking key...';
+    ui.aiStatusKind = 'busy';
+    renderApp();
+    try {
+      const url = `${aiCfg.apiBase}/${encodeURIComponent(model)}?key=${encodeURIComponent(key)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      ui.aiStatus = '✓ Key verified! Ready for instant 1-tap deck creation.';
+      ui.aiStatusKind = 'ok';
+    } catch (err) {
+      ui.aiStatus = `Key check failed (${err && err.message ? err.message : 'network error'}). Double-check your key.`;
+      ui.aiStatusKind = 'err';
+    }
+    renderApp();
+  }
+
   function activeFlaggedCount() {
-    if (!DATA || !Array.isArray(DATA.decks)) return 0;
+    const decks = getAllDecks();
     let n = 0;
-    DATA.decks.forEach(d => {
+    decks.forEach(d => {
       if (d.archived) return;
       d.cards.forEach(c => {
         if (progress.flaggedCards[c.id]) n++;
@@ -612,12 +1079,13 @@
   }
 
   function findCurrentTarget() {
-    if (!DATA || !Array.isArray(DATA.decks) || !DATA.decks.length) return { deckIdx: 0, cardIdx: 0 };
+    const decks = getAllDecks();
+    if (!decks.length) return { deckIdx: 0, cardIdx: 0 };
     let lastActiveIdx = -1;
-    for (let d = 0; d < DATA.decks.length; d++) {
-      if (DATA.decks[d].archived) continue;
+    for (let d = 0; d < decks.length; d++) {
+      if (decks[d].archived) continue;
       lastActiveIdx = d;
-      const cards = DATA.decks[d].cards;
+      const cards = decks[d].cards;
       const firstUnfinished = cards.findIndex(c => !progress.doneCards[c.id]);
       if (firstUnfinished !== -1) {
         return { deckIdx: d, cardIdx: firstUnfinished };
@@ -831,7 +1299,11 @@
         progress.answers,
         progress.missedQs,
         progress.itemStats,
-        progress.doneDays
+        progress.doneDays,
+        progress.termQueue,
+        progress.customDecks,
+        progress.deletedCustomDecks,
+        progress.aiConfig
       ]);
 
       if (getRes.ok) {
@@ -870,7 +1342,11 @@
         progress.answers,
         progress.missedQs,
         progress.itemStats,
-        progress.doneDays
+        progress.doneDays,
+        progress.termQueue,
+        progress.customDecks,
+        progress.deletedCustomDecks,
+        progress.aiConfig
       ]);
 
       lastSyncPullAt = Date.now();
@@ -910,8 +1386,8 @@
       }
 
       const activeId = document.activeElement && document.activeElement.id;
-      const isTyping = activeId === 'trig-search' || activeId === 'manual-sync-input';
-      if ((!silent || ui.showSyncDrawer || afterSig !== beforeSig) && !isTyping) {
+      const isTyping = activeId === 'trig-search' || activeId === 'manual-sync-input' || activeId === 'custom-term-input' || activeId === 'ai-key-input';
+      if ((!silent || ui.showSyncDrawer || afterSig !== beforeSig) && !isTyping && !ui.aiGenerating) {
         renderApp();
       } else {
         updateSyncHeaderBtn();
@@ -966,7 +1442,7 @@
     const meta = (DATA && DATA.sectionMeta) || {};
     const allQs = (DATA && Array.isArray(DATA.questions)) ? DATA.questions : [];
     const allDuels = (DATA && Array.isArray(DATA.duels)) ? DATA.duels : [];
-    const allDecks = (DATA && Array.isArray(DATA.decks)) ? DATA.decks : [];
+    const allDecks = getAllDecks();
 
     const topicMap = {};
     const touchTopic = (topic, sec) => {
@@ -1306,7 +1782,8 @@
             ui.cardIdx = saved.cardIdx;
           }
         } else if (typeof saved.deckId === 'string') {
-          const byIdIdx = DATA.decks.findIndex(d => d.id === saved.deckId && !d.archived);
+          const allDecks = getAllDecks();
+          const byIdIdx = allDecks.findIndex(d => d.id === saved.deckId && !d.archived);
           if (byIdIdx !== -1) {
             ui.deckIdx = byIdIdx;
             const cards = getActiveCards();
@@ -1396,9 +1873,10 @@
   }
 
   function getActiveCards() {
+    const decks = getAllDecks();
     if (ui.deckIdx === 'flagged') {
       const list = [];
-      DATA.decks.forEach(d => {
+      decks.forEach(d => {
         if (d.archived) return;
         d.cards.forEach(c => {
           if (progress.flaggedCards[c.id]) list.push({ ...c, deckTitle: d.days });
@@ -1406,8 +1884,8 @@
       });
       return list;
     }
-    const deck = DATA.decks[ui.deckIdx] || DATA.decks[0];
-    return deck.cards;
+    const deck = decks[ui.deckIdx] || decks[0];
+    return deck ? deck.cards : [];
   }
 
   function getActiveQuestions() {
@@ -1653,8 +2131,9 @@
     if (!ui.picker) return '';
 
     if (ui.picker === 'deck') {
+      const decks = getAllDecks();
       const flaggedTotal = activeFlaggedCount();
-      const curDeck = ui.deckIdx === 'flagged' ? null : DATA.decks[ui.deckIdx];
+      const curDeck = ui.deckIdx === 'flagged' ? null : decks[ui.deckIdx];
       const canMarkDone = curDeck && !isDeckComplete(curDeck);
 
       const renderDeckRow = (d, idx, isArchived) => {
@@ -1662,21 +2141,31 @@
         const complete = doneCnt === d.cards.length;
         const active = ui.deckIdx === idx;
         const prefix = complete ? '✓ ' : (active ? '▶ ' : '');
+        const customTag = d.custom ? '✨ ' : '';
         const styleAttr = isArchived && !active ? ' style="opacity:0.76;"' : '';
-        return `
+        const rowBtn = `
           <button class="picker-item ${active ? 'active' : ''} ${complete && !active ? 'done-item' : ''}" data-pick-deck="${idx}"${styleAttr}>
             <div style="min-width:0;">
-              <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${prefix}${d.days} • ${d.title}</div>
-              <div style="font-size:12px;color:var(--muted);margin-top:2px;">${d.phase}</div>
+              <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${prefix}${customTag}${escHtml(d.days)} • ${escHtml(d.title)}</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(d.phase)}</div>
             </div>
             <span style="font-size:13px;font-weight:700;color:${complete ? 'var(--success)' : 'var(--muted)'};white-space:nowrap;">${doneCnt}/${d.cards.length}</span>
           </button>
         `;
+        if (d.custom && !isArchived) {
+          return `
+            <div class="custom-deck-row-wrap">
+              ${rowBtn}
+              <button class="custom-deck-del" data-del-custom-deck="${escHtml(d.id)}" title="Remove custom deck" aria-label="Remove custom deck">🗑</button>
+            </div>
+          `;
+        }
+        return rowBtn;
       };
 
       const activeEntries = [];
       const archivedEntries = [];
-      DATA.decks.forEach((d, idx) => {
+      decks.forEach((d, idx) => {
         if (d.archived) archivedEntries.push({ d, idx });
         else activeEntries.push({ d, idx });
       });
@@ -2019,6 +2508,198 @@
     window.location.reload();
   }
 
+  function renderQueueDrawer() {
+    if (!ui.showQueueDrawer) return '';
+    const decks = getAllDecks();
+    const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+    const cards = getActiveCards();
+    const curCard = cards[ui.cardIdx] || null;
+    const queue = progress.termQueue || [];
+    const anchorDeck = resolveQueueAnchorDeck();
+    const nextNumMatch = anchorDeck && /^FP\s+(\d+)/.exec(anchorDeck.days || '');
+    const nextLabel = nextNumMatch ? `FP ${Number(nextNumMatch[1]) + 1}` : 'next deck';
+    const keyReady = hasAiKey();
+    const isCardTab = ui.queueTab !== 'queue';
+    const cardTerms = curCard ? extractCardTerms(curCard) : [];
+    const targetCount = (queue.length <= 2 && ui.aiExpandToFive) ? 5 : Math.min(queue.length, 10);
+
+    const statusHtml = ui.aiStatus
+      ? `<div class="ai-status-banner ${ui.aiStatusKind}">${escHtml(ui.aiStatus)}</div>`
+      : '';
+
+    let bodyHtml = '';
+    if (isCardTab) {
+      const chipsHtml = cardTerms.length
+        ? `<div class="queue-chip-wrap">
+            ${cardTerms.map(term => {
+              const qd = isTermQueued(term);
+              return `<button class="term-chip ${qd ? 'queued' : ''}" data-toggle-term="${escHtml(term)}">${qd ? '✓ ' : '+ '}${escHtml(term)}</button>`;
+            }).join('')}
+          </div>`
+        : `<div style="font-size:13.5px;color:var(--muted);">Type any keyword or concept below to add it to your Deep-Dive Queue.</div>`;
+
+      bodyHtml = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="drawer-section-label">TAP KEY TERMS FROM THIS CARD</div>
+          ${chipsHtml}
+        </div>
+
+        <form id="custom-term-form" style="display:flex;gap:8px;align-items:center;">
+          <input id="custom-term-input" type="text" class="text-input" value="${escHtml(ui.queueCustomInput)}" placeholder="Add any custom term or concept..." style="padding:11px 13px;font-size:14.5px;border-radius:13px;" autocomplete="off" />
+          <button type="submit" class="primary-btn" style="width:auto;padding:11px 16px;font-size:14px;flex-shrink:0;">+ Add</button>
+        </form>
+
+        ${queue.length > 0 ? `
+          <button class="success-btn" id="switch-to-queue-tab-btn" style="padding:12px 16px;font-size:14.5px;">
+            ✨ Review Queue & Create Next Deck (${queue.length}) →
+          </button>
+        ` : `
+          <div style="font-size:12.5px;color:var(--muted);line-height:1.45;">
+            Tip: You can also highlight any phrase directly on a card to queue it. Once you collect 3–5 terms, create a custom checkpoint deck right next in line.
+          </div>
+        `}
+      `;
+    } else {
+      const listHtml = queue.length
+        ? `<div class="day-log-list" style="max-height:220px;overflow-y:auto;">
+            ${queue.map((item, idx) => `
+              <div class="queue-item-row">
+                <div style="min-width:0;">
+                  <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${escHtml(item.term)}</div>
+                  ${item.sourceDeckLabel ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">Queued from ${escHtml(item.sourceDeckLabel)}</div>` : ''}
+                </div>
+                <button class="queue-remove-btn" data-remove-term="${escHtml(item.id)}" aria-label="Remove term" title="Remove">✕</button>
+              </div>
+            `).join('')}
+          </div>`
+        : `<div class="day-log-row" style="text-align:center;color:var(--muted);font-size:14px;padding:18px 12px;">
+            Your queue is empty. Tap terms in <strong>This Card</strong> or highlight any word on a card to build your next checkpoint deck.
+          </div>`;
+
+      const expandToggleHtml = (queue.length >= 1 && queue.length <= 2)
+        ? `<label style="display:flex;align-items:center;gap:9px;font-size:13.5px;color:var(--text);cursor:pointer;padding:2px 2px;">
+            <input id="ai-expand-chk" type="checkbox" ${ui.aiExpandToFive ? 'checked' : ''} style="width:17px;height:17px;" />
+            <span>Expand ${queue.length} ${queue.length === 1 ? 'term' : 'terms'} into a full 5-card deep-dive deck</span>
+          </label>`
+        : '';
+
+      const primaryGenBtn = keyReady
+        ? `<button class="primary-btn" id="ai-generate-deck-btn" ${(!queue.length || ui.aiGenerating) ? 'disabled' : ''}>
+            ${ui.aiGenerating ? '✨ Creating Your Deck...' : `✨ Create ${escHtml(nextLabel)} Now (${targetCount} ${targetCount === 1 ? 'card' : 'cards'})`}
+          </button>`
+        : `<button class="primary-btn" id="open-ai-setup-from-queue" ${ui.aiGenerating ? 'disabled' : ''}>
+            ⚙ Set AI Key for 1-Tap Instant Deck
+          </button>`;
+
+      bodyHtml = `
+        ${statusHtml}
+        ${listHtml}
+        ${queue.length > 0 ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);">
+            <span>Inserts as <strong style="color:var(--text);">${escHtml(nextLabel)}</strong> right after ${escHtml(anchorDeck ? anchorDeck.days : 'current deck')}</span>
+            <button id="clear-queue-btn" style="border:none;background:transparent;color:var(--muted);font-size:12.5px;font-weight:700;cursor:pointer;text-decoration:underline;">Clear all</button>
+          </div>
+          ${expandToggleHtml}
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:2px;">
+            ${primaryGenBtn}
+            <button class="sec-btn" id="copy-queue-chat-btn" ${ui.aiGenerating ? 'disabled' : ''} style="width:100%;padding:12px 14px;font-size:14px;">
+              📋 Copy Queue for Chat (No Key Needed)
+            </button>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    return `
+      <div class="drawer-backdrop" id="queue-drawer-backdrop">
+        <div class="drawer-sheet" role="dialog" aria-label="Dig Deeper and Term Queue">
+          <div class="drawer-handle"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="font-size:18px;font-weight:800;">🔍 Dig Deeper</div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button class="icon-btn" id="queue-open-ai-settings" style="padding:6px 10px;font-size:12px;">${keyReady ? '✨ Key Ready' : '⚙ AI Key'}</button>
+              <button class="icon-btn" id="queue-close-btn" aria-label="Close" style="padding:7px 11px;font-size:14px;">✕</button>
+            </div>
+          </div>
+
+          <div class="drawer-seg" role="tablist">
+            <button class="drawer-seg-btn ${isCardTab ? 'active' : ''}" data-queue-tab="card">🔍 This Card</button>
+            <button class="drawer-seg-btn ${!isCardTab ? 'active' : ''}" data-queue-tab="queue">✨ Queue (${queue.length})</button>
+          </div>
+
+          ${isCardTab ? statusHtml : ''}
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAiDrawer() {
+    if (!ui.showAiDrawer) return '';
+    const aiCfg = getAiSettings();
+    const curKey = (progress.aiConfig && progress.aiConfig.key) || '';
+    const statusHtml = ui.aiStatus
+      ? `<div class="ai-status-banner ${ui.aiStatusKind}">${escHtml(ui.aiStatus)}</div>`
+      : '';
+
+    const modelOpts = aiCfg.models.map(m =>
+      `<option value="${escHtml(m.id)}" ${m.id === aiCfg.activeModel ? 'selected' : ''}>${escHtml(m.label || m.id)}</option>`
+    ).join('');
+
+    return `
+      <div class="drawer-backdrop" id="ai-drawer-backdrop">
+        <div class="drawer-sheet" role="dialog" aria-label="AI Deck Generator Settings">
+          <div class="drawer-handle"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="font-size:18px;font-weight:800;">✨ AI Deck Key</div>
+            <button class="icon-btn" id="ai-close-btn" aria-label="Close" style="padding:7px 11px;font-size:14px;">✕</button>
+          </div>
+
+          ${statusHtml}
+
+          <div class="day-log-row" style="gap:8px;">
+            <div style="font-size:13.5px;color:var(--text);line-height:1.45;">
+              Add a personal API key once to create custom deep-dive decks in ~5 seconds right inside Cadence.
+            </div>
+            ${aiCfg.studioUrl ? `
+              <a href="${escHtml(aiCfg.studioUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:13.5px;font-weight:700;color:var(--primary);text-decoration:none;">
+                ↗ Get a free API key in AI Studio →
+              </a>
+            ` : ''}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <label style="font-size:12px;font-weight:800;color:var(--muted);letter-spacing:0.04em;">PERSONAL API KEY</label>
+            <div style="display:flex;gap:7px;">
+              <input id="ai-key-input" type="${ui.aiShowKey ? 'text' : 'password'}" class="text-input" value="${escHtml(curKey)}" placeholder="Paste API key (AIza...)" style="padding:11px 13px;font-size:14.5px;border-radius:13px;" autocomplete="off" />
+              <button type="button" class="icon-btn" id="ai-toggle-vis-btn" style="padding:0 12px;font-size:13px;flex-shrink:0;">${ui.aiShowKey ? 'Hide' : 'Show'}</button>
+            </div>
+          </div>
+
+          ${modelOpts ? `
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <label style="font-size:12px;font-weight:800;color:var(--muted);letter-spacing:0.04em;">MODEL</label>
+              <select id="ai-model-select" class="text-input" style="padding:11px 13px;font-size:14.5px;border-radius:13px;">
+                ${modelOpts}
+              </select>
+            </div>
+          ` : ''}
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
+            <button class="primary-btn" id="ai-save-key-btn" style="padding:12px;font-size:14.5px;">Save Key</button>
+            <button class="sec-btn" id="ai-test-key-btn" style="padding:12px;font-size:14.5px;">Test Key</button>
+          </div>
+
+          ${curKey ? `<button class="sec-btn" id="ai-clear-key-btn" style="width:100%;padding:10px;font-size:13.5px;color:var(--danger);">Remove Saved Key</button>` : ''}
+
+          <div style="font-size:12px;color:var(--muted);line-height:1.4;">
+            🔒 Stored locally and end-to-end AES-256-GCM encrypted in your personal cloud sync. Never uploaded to GitHub.
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderUtilPopover() {
     if (!ui.showUtilMenu) return '';
     const isLight = document.body.classList.contains('light');
@@ -2029,6 +2710,7 @@
       else if (ui.syncStatus === 'err') { syncText = '! Retry'; syncColor = 'var(--danger)'; }
       else { syncText = '● Synced'; syncColor = 'var(--success)'; }
     }
+    const aiReady = hasAiKey();
     return `
       <div class="util-popover-backdrop" id="util-popover-backdrop">
         <div class="util-popover" role="menu" aria-label="Workspace settings">
@@ -2044,6 +2726,10 @@
           <button class="util-row" id="util-sync-btn">
             <span>☁ Cloud Sync</span>
             <span style="font-size:12px;font-weight:700;color:${syncColor};">${syncText}</span>
+          </button>
+          <button class="util-row" id="util-ai-btn">
+            <span>✨ AI Deck Key</span>
+            <span style="font-size:12px;font-weight:700;color:${aiReady ? 'var(--success)' : 'var(--muted)'};">${aiReady ? '● Ready' : 'Set up'}</span>
           </button>
           <button class="util-row" id="util-theme-btn">
             <span>◐ Appearance</span>
@@ -2081,7 +2767,7 @@
             <button class="streak-chip ${stats.studiedToday ? '' : 'cold'}" id="streak-open-btn" title="Study Log & Weakness Radar">
               <span id="streak-count-label" style="display:inline-flex;align-items:center;gap:4px;"><span class="streak-fire">🔥</span> ${stats.displayStreak}d</span>
             </button>
-            <button class="util-btn" id="util-menu-btn" aria-label="Settings and Sync" title="Text size, sync, theme & lock">
+            <button class="util-btn" id="util-menu-btn" aria-label="Settings and Sync" title="Text size, sync, AI key, theme & lock">
               ${UI_ICONS.gear}
               <span id="util-sync-dot" class="util-sync-dot ${syncDotClass()}"></span>
             </button>
@@ -2115,6 +2801,8 @@
 
         ${renderTimeDrawer(stats)}
         ${renderSyncDrawer()}
+        ${renderQueueDrawer()}
+        ${renderAiDrawer()}
         ${renderPickerDrawer()}
         ${renderUtilPopover()}
       </div>
@@ -2125,29 +2813,38 @@
   }
 
   function renderCardsTab() {
+    const decks = getAllDecks();
     const flaggedTotal = activeFlaggedCount();
+    const queueCount = (progress.termQueue || []).length;
     const resumeTarget = findCurrentTarget();
     const onResumeDeck = ui.deckIdx === resumeTarget.deckIdx;
-    const curDeck = ui.deckIdx === 'flagged' ? null : DATA.decks[ui.deckIdx];
+    const curDeck = ui.deckIdx === 'flagged' ? null : decks[ui.deckIdx];
     const deckAllDone = curDeck ? isDeckComplete(curDeck) : false;
-    const nextDeckExists = curDeck && !curDeck.archived && ui.deckIdx < DATA.decks.length - 1 && !DATA.decks[ui.deckIdx + 1].archived;
+    const nextDeckExists = curDeck && !curDeck.archived && ui.deckIdx < decks.length - 1 && !decks[ui.deckIdx + 1].archived;
 
     const selectorLabel = curDeck
-      ? `${curDeck.archived ? '📦 ' : ''}${deckAllDone ? '✓ ' : ''}${curDeck.days}: ${curDeck.title} (${deckDoneCount(curDeck)}/${curDeck.cards.length})`
+      ? `${curDeck.archived ? '📦 ' : ''}${curDeck.custom ? '✨ ' : ''}${deckAllDone ? '✓ ' : ''}${curDeck.days}: ${curDeck.title} (${deckDoneCount(curDeck)}/${curDeck.cards.length})`
       : `⭐ Saved (${flaggedTotal})`;
 
+    const queuePillHtml = `
+      <button class="queue-pill-btn ${queueCount > 0 ? 'has-items' : ''}" id="open-queue-btn" title="Dig Deeper & Term Queue">
+        ${queueCount > 0 ? `✨ ${queueCount}` : '🔍'}
+      </button>
+    `;
+
     const rightActionHtml = !onResumeDeck
-      ? `<button class="icon-btn" id="jump-current-btn" style="padding:8px 10px;font-size:12.5px;border-color:var(--primary);color:var(--primary);">▶ ${DATA.decks[resumeTarget.deckIdx].days}</button>`
+      ? `<button class="icon-btn" id="jump-current-btn" style="padding:8px 10px;font-size:12.5px;border-color:var(--primary);color:var(--primary);">▶ ${escHtml(decks[resumeTarget.deckIdx].days)}</button>`
       : (deckAllDone && nextDeckExists
-          ? `<button class="icon-btn" id="next-deck-btn" style="background:var(--success);border-color:var(--success);color:var(--success-fg);font-size:12.5px;padding:8px 12px;">Next: ${DATA.decks[ui.deckIdx + 1].days} →</button>`
+          ? `<button class="icon-btn" id="next-deck-btn" style="background:var(--success);border-color:var(--success);color:var(--success-fg);font-size:12.5px;padding:8px 12px;">Next: ${escHtml(decks[ui.deckIdx + 1].days)} →</button>`
           : '');
 
     const selectorBarHtml = `
       <div class="selector-bar">
         <button class="dropdown-btn" id="open-deck-picker">
-          <span class="dropdown-btn-label">${selectorLabel}</span>
+          <span class="dropdown-btn-label">${escHtml(selectorLabel)}</span>
           <span class="dropdown-caret">▾</span>
         </button>
+        ${queuePillHtml}
         ${rightActionHtml}
       </div>
     `;
@@ -2179,6 +2876,14 @@
       ? `<button class="success-btn" id="card-got-it">${isCardDone ? '✓ Done • Next →' : '✓ Got It • Next'}</button>`
       : `<button class="primary-btn" id="card-flip">Reveal Answer</button>`;
 
+    const selPreview = ui.selectedText ? ui.selectedText.slice(0, 34) + (ui.selectedText.length > 34 ? '…' : '') : '';
+    const selBarHtml = ui.selectedText ? `
+      <div class="sel-queue-bar" id="sel-queue-bar">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Highlight: "${escHtml(selPreview)}"</span>
+        <button id="queue-selected-btn">+ Queue</button>
+      </div>
+    ` : '';
+
     return `
       ${selectorBarHtml}
 
@@ -2186,7 +2891,7 @@
 
       <div class="flashcard ${isCardDone ? 'card-done' : ''}" id="flashcard-box">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span class="badge">${isCardDone ? '✓ ' : ''}${c.tag}</span>
+          <span class="badge">${isCardDone ? '✓ ' : ''}${escHtml(c.tag)}</span>
           <div style="display:flex;align-items:center;gap:6px;">
             <span style="font-size:13px;font-weight:700;color:var(--muted);">${ui.cardIdx + 1}/${cards.length}</span>
             <button class="icon-btn" id="flag-card-btn" style="padding:5px 10px;font-size:13px;">
@@ -2199,11 +2904,22 @@
 
         <div style="display:flex;flex-direction:column;gap:10px;">
           ${ui.flipped ? `<div class="card-tip"><strong>⚡ Key Rule:</strong> ${fmtText(c.tip)}</div>` : ''}
-          <div style="text-align:center;font-size:13.5px;font-weight:600;color:var(--primary);">
-            ${ui.flipped ? '👆 Tap card for prompt • Or tap Got It below' : '👆 Tap anywhere on card to flip'}
-          </div>
+          ${ui.flipped ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <button class="icon-btn" id="card-dig-deeper-btn" style="padding:6px 11px;font-size:12.5px;border-color:var(--primary);color:var(--primary);">
+                🔍 Dig Deeper${queueCount > 0 ? ` (${queueCount})` : ''}
+              </button>
+              <span style="font-size:12.5px;font-weight:600;color:var(--muted);">Tap card to flip</span>
+            </div>
+          ` : `
+            <div style="text-align:center;font-size:13.5px;font-weight:600;color:var(--primary);">
+              👆 Tap anywhere on card to flip
+            </div>
+          `}
         </div>
       </div>
+
+      <div id="sel-queue-slot" style="flex-shrink:0;">${selBarHtml}</div>
 
       <div class="thumb-controls">
         <button class="sec-btn" id="card-prev" aria-label="Previous card" ${ui.cardIdx === 0 ? 'disabled' : ''}>←</button>
@@ -2650,7 +3366,7 @@
     const allDone = doneTotal === list.length;
     const isStepView = ui.pView !== 'full';
 
-    const dIdx = DATA.decks.findIndex(d => d.id === p.deckId);
+    const dIdx = getAllDecks().findIndex(d => d.id === p.deckId);
 
     const pDotsHtml = list.map((item, idx) => {
       let dCls = 'cdot';
@@ -2873,6 +3589,8 @@
       ui.showUtilMenu = !ui.showUtilMenu;
       ui.showTimeDrawer = false;
       ui.showSyncDrawer = false;
+      ui.showQueueDrawer = false;
+      ui.showAiDrawer = false;
       ui.picker = null;
       renderApp();
     });
@@ -2901,8 +3619,22 @@
       ui.showUtilMenu = false;
       ui.picker = null;
       ui.showTimeDrawer = false;
+      ui.showQueueDrawer = false;
+      ui.showAiDrawer = false;
       ui.syncMsg = '';
       ui.showSyncDrawer = true;
+      renderApp();
+    });
+
+    document.getElementById('util-ai-btn')?.addEventListener('click', () => {
+      ui.showUtilMenu = false;
+      ui.picker = null;
+      ui.showTimeDrawer = false;
+      ui.showSyncDrawer = false;
+      ui.showQueueDrawer = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      ui.showAiDrawer = true;
       renderApp();
     });
 
@@ -2916,10 +3648,178 @@
       lockNow();
     });
 
+    // Deep-Dive Queue Drawer bindings
+    document.getElementById('queue-close-btn')?.addEventListener('click', () => {
+      if (ui.aiGenerating) return;
+      ui.showQueueDrawer = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      renderApp();
+    });
+    document.getElementById('queue-drawer-backdrop')?.addEventListener('click', e => {
+      if (e.target.id === 'queue-drawer-backdrop' && !ui.aiGenerating) {
+        ui.showQueueDrawer = false;
+        ui.aiStatus = '';
+        ui.aiStatusKind = '';
+        renderApp();
+      }
+    });
+    document.getElementById('queue-open-ai-settings')?.addEventListener('click', () => {
+      if (ui.aiGenerating) return;
+      ui.showQueueDrawer = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      ui.showAiDrawer = true;
+      renderApp();
+    });
+    document.querySelectorAll('[data-queue-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (ui.aiGenerating) return;
+        ui.queueTab = btn.dataset.queueTab === 'queue' ? 'queue' : 'card';
+        ui.aiStatus = '';
+        ui.aiStatusKind = '';
+        renderApp();
+      });
+    });
+    document.querySelectorAll('[data-toggle-term]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const decks = getAllDecks();
+        const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+        const cards = getActiveCards();
+        const curCard = cards[ui.cardIdx] || null;
+        toggleQueuedTerm(btn.dataset.toggleTerm, curCard, curDeck);
+        renderApp();
+      });
+    });
+    document.getElementById('custom-term-input')?.addEventListener('input', e => {
+      ui.queueCustomInput = e.target.value;
+    });
+    document.getElementById('custom-term-form')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const inputEl = document.getElementById('custom-term-input');
+      const val = (inputEl ? inputEl.value : ui.queueCustomInput || '').trim();
+      if (!val) return;
+      const decks = getAllDecks();
+      const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+      const cards = getActiveCards();
+      const curCard = cards[ui.cardIdx] || null;
+      const added = addQueuedTerm(val, curCard, curDeck);
+      ui.queueCustomInput = '';
+      ui.aiStatus = added ? `✓ Added "${val}" to queue.` : `"${val}" is already in your queue.`;
+      ui.aiStatusKind = added ? 'ok' : '';
+      renderApp();
+    });
+    document.getElementById('switch-to-queue-tab-btn')?.addEventListener('click', () => {
+      ui.queueTab = 'queue';
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      renderApp();
+    });
+    document.querySelectorAll('[data-remove-term]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (ui.aiGenerating) return;
+        removeQueuedTerm(btn.dataset.removeTerm);
+        renderApp();
+      });
+    });
+    document.getElementById('clear-queue-btn')?.addEventListener('click', () => {
+      if (ui.aiGenerating) return;
+      clearTermQueue();
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      renderApp();
+    });
+    document.getElementById('ai-expand-chk')?.addEventListener('change', e => {
+      ui.aiExpandToFive = !!e.target.checked;
+      renderApp();
+    });
+    document.getElementById('ai-generate-deck-btn')?.addEventListener('click', () => {
+      generateCustomDeckFromQueue();
+    });
+    document.getElementById('open-ai-setup-from-queue')?.addEventListener('click', () => {
+      ui.showQueueDrawer = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      ui.showAiDrawer = true;
+      renderApp();
+    });
+    document.getElementById('copy-queue-chat-btn')?.addEventListener('click', async () => {
+      const anchorDeck = resolveQueueAnchorDeck();
+      const text = buildChatCopyText(anchorDeck);
+      try {
+        await navigator.clipboard.writeText(text);
+        ui.aiStatus = '✓ Copied! Paste into chat to craft & push your next deck.';
+        ui.aiStatusKind = 'ok';
+      } catch (_) {
+        window.prompt('Copy this prompt and paste it in chat:', text);
+      }
+      renderApp();
+    });
+
+    // AI Deck Key Drawer bindings
+    document.getElementById('ai-close-btn')?.addEventListener('click', () => {
+      ui.showAiDrawer = false;
+      ui.aiStatus = '';
+      ui.aiStatusKind = '';
+      renderApp();
+    });
+    document.getElementById('ai-drawer-backdrop')?.addEventListener('click', e => {
+      if (e.target.id === 'ai-drawer-backdrop') {
+        ui.showAiDrawer = false;
+        ui.aiStatus = '';
+        ui.aiStatusKind = '';
+        renderApp();
+      }
+    });
+    document.getElementById('ai-toggle-vis-btn')?.addEventListener('click', () => {
+      const curVal = document.getElementById('ai-key-input')?.value;
+      if (typeof curVal === 'string') {
+        if (!progress.aiConfig) progress.aiConfig = { key: '', model: '', updatedAt: 0 };
+        progress.aiConfig.key = curVal;
+      }
+      ui.aiShowKey = !ui.aiShowKey;
+      renderApp();
+    });
+    document.getElementById('ai-save-key-btn')?.addEventListener('click', () => {
+      const keyVal = (document.getElementById('ai-key-input')?.value || '').trim();
+      const modelVal = document.getElementById('ai-model-select')?.value || getAiSettings().defaultModel;
+      progress.aiConfig = { key: keyVal, model: modelVal, updatedAt: Date.now() };
+      saveProgress(true);
+      if (keyVal && (progress.termQueue || []).length > 0) {
+        ui.showAiDrawer = false;
+        ui.showQueueDrawer = true;
+        ui.queueTab = 'queue';
+        ui.aiStatus = '✓ Key saved & encrypted! Tap Create below whenever ready.';
+        ui.aiStatusKind = 'ok';
+      } else {
+        ui.aiStatus = keyVal ? '✓ Key saved & synced securely!' : 'Key cleared.';
+        ui.aiStatusKind = keyVal ? 'ok' : '';
+      }
+      renderApp();
+    });
+    document.getElementById('ai-test-key-btn')?.addEventListener('click', () => {
+      const keyVal = (document.getElementById('ai-key-input')?.value || '').trim();
+      const modelVal = document.getElementById('ai-model-select')?.value || getAiSettings().defaultModel;
+      if (keyVal) {
+        progress.aiConfig = { key: keyVal, model: modelVal, updatedAt: Date.now() };
+        saveProgress(true);
+      }
+      testAiKeyConnection(keyVal, modelVal);
+    });
+    document.getElementById('ai-clear-key-btn')?.addEventListener('click', () => {
+      progress.aiConfig = { key: '', model: getAiSettings().defaultModel, updatedAt: Date.now() };
+      saveProgress(true);
+      ui.aiStatus = 'Saved key removed.';
+      ui.aiStatusKind = '';
+      renderApp();
+    });
+
     const openDrawer = () => {
       saveProgress(false);
       ui.picker = null;
       ui.showSyncDrawer = false;
+      ui.showQueueDrawer = false;
+      ui.showAiDrawer = false;
       ui.showUtilMenu = false;
       ui.drawerTab = 'log';
       ui.showTimeDrawer = true;
@@ -3119,16 +4019,28 @@
 
     document.querySelectorAll('[data-pick-deck]').forEach(btn => {
       btn.addEventListener('click', () => {
+        const decks = getAllDecks();
         ui.deckIdx = btn.dataset.pickDeck === 'flagged' ? 'flagged' : Number(btn.dataset.pickDeck);
-        if (typeof ui.deckIdx === 'number') {
-          const firstOpen = DATA.decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
+        if (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) {
+          const firstOpen = decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
           ui.cardIdx = firstOpen !== -1 ? firstOpen : 0;
         } else {
           ui.cardIdx = 0;
         }
         ui.flipped = false;
+        ui.selectedText = '';
         ui.picker = null;
         renderApp();
+      });
+    });
+
+    document.querySelectorAll('[data-del-custom-deck]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const did = btn.dataset.delCustomDeck;
+        if (did && window.confirm('Remove this custom deep-dive deck?')) {
+          deleteCustomDeck(did);
+        }
       });
     });
 
@@ -3247,25 +4159,64 @@
     });
 
     if (ui.tab === 'cards') {
+      document.getElementById('open-queue-btn')?.addEventListener('click', () => {
+        ui.picker = null;
+        ui.showUtilMenu = false;
+        ui.aiStatus = '';
+        ui.aiStatusKind = '';
+        ui.queueTab = (progress.termQueue && progress.termQueue.length > 0) ? 'queue' : 'card';
+        ui.showQueueDrawer = true;
+        renderApp();
+      });
+
+      document.getElementById('card-dig-deeper-btn')?.addEventListener('click', e => {
+        e.stopPropagation();
+        ui.picker = null;
+        ui.showUtilMenu = false;
+        ui.aiStatus = '';
+        ui.aiStatusKind = '';
+        ui.queueTab = 'card';
+        ui.showQueueDrawer = true;
+        renderApp();
+      });
+
+      document.getElementById('queue-selected-btn')?.addEventListener('click', e => {
+        e.stopPropagation();
+        const term = ui.selectedText;
+        if (!term) return;
+        const decks = getAllDecks();
+        const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+        const cards = getActiveCards();
+        const curCard = cards[ui.cardIdx] || null;
+        addQueuedTerm(term, curCard, curDeck);
+        ui.selectedText = '';
+        try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+        renderApp();
+      });
+
       document.querySelectorAll('[data-dot]').forEach(dot => {
         dot.addEventListener('click', () => {
           ui.cardIdx = Number(dot.dataset.dot);
           ui.flipped = false;
+          ui.selectedText = '';
           renderApp();
         });
       });
 
       document.getElementById('jump-current-btn')?.addEventListener('click', () => {
+        ui.selectedText = '';
         jumpToResumeTarget();
         renderApp();
       });
 
       document.getElementById('next-deck-btn')?.addEventListener('click', () => {
-        if (typeof ui.deckIdx === 'number' && ui.deckIdx < DATA.decks.length - 1 && !DATA.decks[ui.deckIdx + 1].archived) {
+        const decks = getAllDecks();
+        if (typeof ui.deckIdx === 'number' && ui.deckIdx < decks.length - 1 && !decks[ui.deckIdx + 1].archived) {
           ui.deckIdx++;
-          const firstOpen = DATA.decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
+          const firstOpen = decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
           ui.cardIdx = firstOpen !== -1 ? firstOpen : 0;
           ui.flipped = false;
+          ui.selectedText = '';
           renderApp();
         }
       });
@@ -3283,24 +4234,31 @@
       });
 
       document.getElementById('flashcard-box')?.addEventListener('click', () => {
+        const sel = window.getSelection ? window.getSelection().toString().trim() : '';
+        if (sel.length > 0) return;
+        ui.selectedText = '';
         ui.flipped = !ui.flipped;
         renderApp();
       });
 
       document.getElementById('card-flip')?.addEventListener('click', () => {
+        ui.selectedText = '';
         ui.flipped = true;
         renderApp();
       });
 
-      document.getElementById('card-got-it')?.addEventListener('click', completeCurrentCardAndAdvance);
+      document.getElementById('card-got-it')?.addEventListener('click', () => {
+        ui.selectedText = '';
+        completeCurrentCardAndAdvance();
+      });
 
       document.getElementById('card-prev')?.addEventListener('click', () => {
-        if (ui.cardIdx > 0) { ui.cardIdx--; ui.flipped = false; renderApp(); }
+        if (ui.cardIdx > 0) { ui.cardIdx--; ui.flipped = false; ui.selectedText = ''; renderApp(); }
       });
 
       document.getElementById('card-next')?.addEventListener('click', () => {
         const cards = getActiveCards();
-        if (ui.cardIdx < cards.length - 1) { ui.cardIdx++; ui.flipped = false; renderApp(); }
+        if (ui.cardIdx < cards.length - 1) { ui.cardIdx++; ui.flipped = false; ui.selectedText = ''; renderApp(); }
       });
     }
 
@@ -3631,10 +4589,14 @@
 
       document.querySelectorAll('[data-jump-deck]').forEach(btn => {
         btn.addEventListener('click', () => {
+          const decks = getAllDecks();
           ui.deckIdx = Number(btn.dataset.jumpDeck);
-          const firstOpen = DATA.decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
+          const firstOpen = decks[ui.deckIdx]
+            ? decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id])
+            : 0;
           ui.cardIdx = firstOpen !== -1 ? firstOpen : 0;
           ui.flipped = false;
+          ui.selectedText = '';
           ui.tab = 'cards';
           renderApp();
         });
@@ -3774,6 +4736,8 @@
       !swReloading &&
       !ui.showTimeDrawer &&
       !ui.showSyncDrawer &&
+      !ui.showQueueDrawer &&
+      !ui.showAiDrawer &&
       !ui.showUtilMenu &&
       !ui.picker &&
       e.touches.length === 1 &&
@@ -3855,15 +4819,16 @@
       resetPtrIndicator();
     }
 
-    if (!DATA || ui.showTimeDrawer || ui.showSyncDrawer || ui.showUtilMenu || ui.picker) return;
+    if (!DATA || ui.showTimeDrawer || ui.showSyncDrawer || ui.showQueueDrawer || ui.showAiDrawer || ui.showUtilMenu || ui.picker) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (window.getSelection && window.getSelection().toString().trim().length > 0) return;
     const dx = e.changedTouches[0].screenX - sx;
     const dy = e.changedTouches[0].screenY - sy;
     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
       if (ui.tab === 'cards') {
         const cards = getActiveCards();
-        if (dx < 0 && ui.cardIdx < cards.length - 1) { ui.cardIdx++; ui.flipped = false; renderApp(); }
-        else if (dx > 0 && ui.cardIdx > 0) { ui.cardIdx--; ui.flipped = false; renderApp(); }
+        if (dx < 0 && ui.cardIdx < cards.length - 1) { ui.cardIdx++; ui.flipped = false; ui.selectedText = ''; renderApp(); }
+        else if (dx > 0 && ui.cardIdx > 0) { ui.cardIdx--; ui.flipped = false; ui.selectedText = ''; renderApp(); }
       } else if ((ui.tab === 'duel' || ui.tab === 'triggers') && ui.duelSub === 'duel' && !ui.duelRoundDone) {
         const list = getActiveDuels();
         if (dx < 0 && ui.duelIdx < list.length - 1) { ui.duelIdx++; renderApp(); }
@@ -3906,8 +4871,58 @@
     }
   }, { passive: true });
 
+  // Live non-destructive text-highlight bar on Cards tab
+  let selChangeTimer = null;
+  function updateSelectionSlot() {
+    const slot = document.getElementById('sel-queue-slot');
+    if (!slot || !DATA || ui.tab !== 'cards' || ui.showQueueDrawer || ui.showAiDrawer || ui.showTimeDrawer || ui.showSyncDrawer || ui.picker) {
+      ui.selectedText = '';
+      if (slot) slot.innerHTML = '';
+      return;
+    }
+    const sel = window.getSelection ? window.getSelection() : null;
+    const raw = sel ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+    const cardBox = document.getElementById('flashcard-box');
+    const anchorInCard = !!(sel && sel.anchorNode && cardBox && cardBox.contains(sel.anchorNode));
+    if (anchorInCard && raw.length >= 2 && raw.length <= 64) {
+      ui.selectedText = raw;
+      const preview = raw.slice(0, 34) + (raw.length > 34 ? '…' : '');
+      const already = isTermQueued(raw);
+      slot.innerHTML = `
+        <div class="sel-queue-bar" id="sel-queue-bar">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Highlight: "${escHtml(preview)}"</span>
+          <button id="queue-selected-btn">${already ? '✓ Queued' : '+ Queue'}</button>
+        </div>
+      `;
+      const btn = document.getElementById('queue-selected-btn');
+      if (btn) {
+        btn.addEventListener('mousedown', ev => ev.preventDefault());
+        btn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          const decks = getAllDecks();
+          const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+          const cards = getActiveCards();
+          const curCard = cards[ui.cardIdx] || null;
+          addQueuedTerm(raw, curCard, curDeck);
+          ui.selectedText = '';
+          try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+          renderApp();
+        });
+      }
+    } else if (ui.selectedText) {
+      ui.selectedText = '';
+      slot.innerHTML = '';
+    }
+  }
+
+  document.addEventListener('selectionchange', () => {
+    if (!DATA || ui.tab !== 'cards') return;
+    clearTimeout(selChangeTimer);
+    selChangeTimer = setTimeout(updateSelectionSlot, 120);
+  });
+
   document.addEventListener('keydown', e => {
-    if (!DATA || ui.showTimeDrawer || ui.showSyncDrawer || ui.showUtilMenu || ui.picker) return;
+    if (!DATA || ui.showTimeDrawer || ui.showSyncDrawer || ui.showQueueDrawer || ui.showAiDrawer || ui.showUtilMenu || ui.picker) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;

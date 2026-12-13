@@ -483,6 +483,8 @@ html, body {
   line-height: 1.56;
   white-space: pre-line;
   font-weight: 500;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .card-tip {
@@ -495,6 +497,8 @@ html, body {
   font-size: calc(15.5px + var(--fs-bump));
   line-height: 1.54;
   color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .thumb-controls {
@@ -1784,6 +1788,183 @@ html, body {
   background: var(--primary);
   color: var(--primary-fg);
   font-weight: 800;
+}
+
+/* Deep-Dive Term Queue & Custom Deck Builder */
+.queue-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.queue-pill-btn.has-items {
+  background: var(--primary-tint);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.queue-pill-btn:active {
+  transform: scale(0.96);
+}
+
+.sel-queue-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--primary-tint);
+  border: 1px solid var(--primary);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sel-queue-bar button {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border: none;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.queue-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.term-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.term-chip.queued {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+  font-weight: 700;
+}
+
+.term-chip:active {
+  transform: scale(0.96);
+}
+
+.queue-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.queue-remove-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.queue-remove-btn:hover {
+  color: var(--danger);
+  background: rgba(242, 139, 130, 0.12);
+}
+
+.custom-deck-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.custom-deck-row-wrap .picker-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.custom-deck-del {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  border-radius: 14px;
+  padding: 0 11px;
+  font-size: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.custom-deck-del:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.ai-status-banner {
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.ai-status-banner.ok {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.ai-status-banner.err {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.ai-status-banner.busy {
+  border-color: var(--primary);
+  color: var(--primary);
+  animation: aiPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes aiPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
 }
 
 @media (min-width: 768px) {
