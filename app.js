@@ -767,6 +767,33 @@
     saveProgress(true);
   }
 
+  function pruneFulfilledQueueTerms(triggerSync = false) {
+    if (!DATA || !Array.isArray(DATA.fulfilledTerms) || !DATA.fulfilledTerms.length) return false;
+    if (!progress || !Array.isArray(progress.termQueue) || !progress.termQueue.length) return false;
+    const normKey = s => String(s || '').trim().toLowerCase().replace(/[’']/g, "'");
+    const fulfilledMap = {};
+    DATA.fulfilledTerms.forEach(entry => {
+      if (!entry || !entry.term) return;
+      const k = normKey(entry.term);
+      const at = Number(entry.at) || 0;
+      if (!fulfilledMap[k] || at > fulfilledMap[k]) fulfilledMap[k] = at;
+    });
+    const before = progress.termQueue.length;
+    progress.termQueue = progress.termQueue.filter(item => {
+      const k = normKey(item && item.term);
+      const doneAt = fulfilledMap[k];
+      if (!doneAt) return true;
+      const addedAt = Number(item && item.addedAt) || 0;
+      return addedAt > doneAt;
+    });
+    if (progress.termQueue.length !== before) {
+      progress.termQueueUpdatedAt = Date.now();
+      saveProgress(triggerSync);
+      return true;
+    }
+    return false;
+  }
+
   function extractCardTerms(card) {
     if (!card) return [];
     const seen = new Set();
@@ -1135,10 +1162,13 @@
             const remoteEnc = JSON.parse(payloadStr);
             const remoteData = await decryptJsonWithPasscode(remoteEnc, SESSION_PASS);
             progress = mergeProgress(progress, remoteData);
+            pruneFulfilledQueueTerms(false);
             saveProgress(false);
           } catch (_) {}
         }
       }
+
+      pruneFulfilledQueueTerms(false);
 
       const encOut = await encryptWithPasscode(progress, SESSION_PASS, 100000);
       const patchRes = await fetch(docUrl, {
@@ -1543,6 +1573,9 @@
   }
 
   function jumpToResumeTarget(restoreSavedUi = false) {
+    if (restoreSavedUi) {
+      pruneFulfilledQueueTerms(true);
+    }
     const cardTarget = findCurrentTarget();
     const quizTarget = findQuizResumeTarget();
     ui.deckIdx = cardTarget.deckIdx;
