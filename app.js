@@ -95,7 +95,8 @@
     syncStatus: 'idle',
     syncMsg: '',
     lastSyncedAt: 0,
-    picker: null
+    picker: null,
+    showArchivedDecks: false
   };
 
   applyFontScale(ui.fontScale);
@@ -103,9 +104,13 @@
   function saveUiState() {
     if (!DATA) return;
     try {
+      const curDeckId = (typeof ui.deckIdx === 'number' && DATA.decks && DATA.decks[ui.deckIdx])
+        ? DATA.decks[ui.deckIdx].id
+        : null;
       localStorage.setItem(LS_UI, JSON.stringify({
         tab: ui.tab,
         deckIdx: ui.deckIdx,
+        deckId: curDeckId,
         cardIdx: ui.cardIdx,
         duelSub: ui.duelSub,
         duelFilter: ui.duelFilter,
@@ -594,16 +599,31 @@
     return deck.cards.filter(c => !!progress.doneCards[c.id]).length;
   }
 
+  function activeFlaggedCount() {
+    if (!DATA || !Array.isArray(DATA.decks)) return 0;
+    let n = 0;
+    DATA.decks.forEach(d => {
+      if (d.archived) return;
+      d.cards.forEach(c => {
+        if (progress.flaggedCards[c.id]) n++;
+      });
+    });
+    return n;
+  }
+
   function findCurrentTarget() {
-    if (!DATA) return { deckIdx: 0, cardIdx: 0 };
+    if (!DATA || !Array.isArray(DATA.decks) || !DATA.decks.length) return { deckIdx: 0, cardIdx: 0 };
+    let lastActiveIdx = -1;
     for (let d = 0; d < DATA.decks.length; d++) {
+      if (DATA.decks[d].archived) continue;
+      lastActiveIdx = d;
       const cards = DATA.decks[d].cards;
       const firstUnfinished = cards.findIndex(c => !progress.doneCards[c.id]);
       if (firstUnfinished !== -1) {
         return { deckIdx: d, cardIdx: firstUnfinished };
       }
     }
-    return { deckIdx: DATA.decks.length - 1, cardIdx: 0 };
+    return { deckIdx: lastActiveIdx !== -1 ? lastActiveIdx : 0, cardIdx: 0 };
   }
 
   function scrollActivePickerIntoView() {
@@ -1017,6 +1037,7 @@
 
       let savedCards = 0;
       allDecks.forEach(dk => {
+        if (dk.archived) return;
         if (dk.domain && dk.domain.includes(s)) {
           dk.cards.forEach(c => {
             if (progress.flaggedCards[c.id]) savedCards++;
@@ -1278,11 +1299,20 @@
         if (typeof saved.trigFilter === 'string') {
           ui.trigFilter = saved.trigFilter;
         }
-        if (saved.deckIdx === 'flagged' || (typeof saved.deckIdx === 'number' && DATA.decks[saved.deckIdx])) {
-          ui.deckIdx = saved.deckIdx;
+        if (saved.deckIdx === 'flagged' && activeFlaggedCount() > 0) {
+          ui.deckIdx = 'flagged';
           const cards = getActiveCards();
           if (typeof saved.cardIdx === 'number' && saved.cardIdx >= 0 && saved.cardIdx < cards.length) {
             ui.cardIdx = saved.cardIdx;
+          }
+        } else if (typeof saved.deckId === 'string') {
+          const byIdIdx = DATA.decks.findIndex(d => d.id === saved.deckId && !d.archived);
+          if (byIdIdx !== -1) {
+            ui.deckIdx = byIdIdx;
+            const cards = getActiveCards();
+            if (typeof saved.cardIdx === 'number' && saved.cardIdx >= 0 && saved.cardIdx < cards.length) {
+              ui.cardIdx = saved.cardIdx;
+            }
           }
         }
         if (typeof saved.pIdx === 'number' && DATA.principles && saved.pIdx >= 0 && saved.pIdx < DATA.principles.length) {
@@ -1368,9 +1398,12 @@
   function getActiveCards() {
     if (ui.deckIdx === 'flagged') {
       const list = [];
-      DATA.decks.forEach(d => d.cards.forEach(c => {
-        if (progress.flaggedCards[c.id]) list.push({ ...c, deckTitle: d.days });
-      }));
+      DATA.decks.forEach(d => {
+        if (d.archived) return;
+        d.cards.forEach(c => {
+          if (progress.flaggedCards[c.id]) list.push({ ...c, deckTitle: d.days });
+        });
+      });
       return list;
     }
     const deck = DATA.decks[ui.deckIdx] || DATA.decks[0];
@@ -1620,17 +1653,18 @@
     if (!ui.picker) return '';
 
     if (ui.picker === 'deck') {
-      const flaggedTotal = Object.values(progress.flaggedCards).filter(Boolean).length;
+      const flaggedTotal = activeFlaggedCount();
       const curDeck = ui.deckIdx === 'flagged' ? null : DATA.decks[ui.deckIdx];
       const canMarkDone = curDeck && !isDeckComplete(curDeck);
 
-      const deckItems = DATA.decks.map((d, idx) => {
+      const renderDeckRow = (d, idx, isArchived) => {
         const doneCnt = deckDoneCount(d);
         const complete = doneCnt === d.cards.length;
         const active = ui.deckIdx === idx;
         const prefix = complete ? '✓ ' : (active ? '▶ ' : '');
+        const styleAttr = isArchived && !active ? ' style="opacity:0.76;"' : '';
         return `
-          <button class="picker-item ${active ? 'active' : ''} ${complete && !active ? 'done-item' : ''}" data-pick-deck="${idx}">
+          <button class="picker-item ${active ? 'active' : ''} ${complete && !active ? 'done-item' : ''}" data-pick-deck="${idx}"${styleAttr}>
             <div style="min-width:0;">
               <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${prefix}${d.days} • ${d.title}</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">${d.phase}</div>
@@ -1638,7 +1672,17 @@
             <span style="font-size:13px;font-weight:700;color:${complete ? 'var(--success)' : 'var(--muted)'};white-space:nowrap;">${doneCnt}/${d.cards.length}</span>
           </button>
         `;
-      }).join('');
+      };
+
+      const activeEntries = [];
+      const archivedEntries = [];
+      DATA.decks.forEach((d, idx) => {
+        if (d.archived) archivedEntries.push({ d, idx });
+        else activeEntries.push({ d, idx });
+      });
+
+      const activeDeckItems = activeEntries.map(({ d, idx }) => renderDeckRow(d, idx, false)).join('');
+      const archivedDeckItems = archivedEntries.map(({ d, idx }) => renderDeckRow(d, idx, true)).join('');
 
       const savedItem = `
         <button class="picker-item ${ui.deckIdx === 'flagged' ? 'active' : ''}" data-pick-deck="flagged">
@@ -1647,19 +1691,28 @@
         </button>
       `;
 
+      const archivedSection = archivedEntries.length > 0 ? `
+        <button class="picker-item" id="toggle-archived-decks" style="margin-top:6px;background:transparent;border-style:dashed;opacity:0.86;">
+          <div style="font-size:13.5px;font-weight:700;color:var(--muted);">📦 Archived Decks (${archivedEntries.length})</div>
+          <span style="font-size:13px;font-weight:700;color:var(--muted);">${ui.showArchivedDecks ? '▾' : '▸'}</span>
+        </button>
+        ${ui.showArchivedDecks ? archivedDeckItems : ''}
+      ` : '';
+
       return `
         <div class="drawer-backdrop" id="picker-backdrop">
-          <div class="drawer-sheet" role="dialog" aria-label="Select Day or Deck">
+          <div class="drawer-sheet" role="dialog" aria-label="Select Deck">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <div style="font-size:18px;font-weight:800;">Select Day / Deck</div>
+              <div style="font-size:18px;font-weight:800;">Select Deck</div>
               <div style="display:flex;align-items:center;gap:7px;">
                 ${canMarkDone ? `<button class="icon-btn" id="mark-deck-btn" style="padding:7px 10px;font-size:12.5px;">✓ Mark Deck Done</button>` : ''}
                 <button class="icon-btn" id="picker-close-btn" aria-label="Close" style="padding:7px 11px;font-size:14px;">✕</button>
               </div>
             </div>
             <div class="picker-list">
-              ${deckItems}
+              ${activeDeckItems}
               ${savedItem}
+              ${archivedSection}
             </div>
           </div>
         </div>
@@ -2072,15 +2125,15 @@
   }
 
   function renderCardsTab() {
-    const flaggedTotal = Object.values(progress.flaggedCards).filter(Boolean).length;
+    const flaggedTotal = activeFlaggedCount();
     const resumeTarget = findCurrentTarget();
     const onResumeDeck = ui.deckIdx === resumeTarget.deckIdx;
     const curDeck = ui.deckIdx === 'flagged' ? null : DATA.decks[ui.deckIdx];
     const deckAllDone = curDeck ? isDeckComplete(curDeck) : false;
-    const nextDeckExists = curDeck && ui.deckIdx < DATA.decks.length - 1;
+    const nextDeckExists = curDeck && !curDeck.archived && ui.deckIdx < DATA.decks.length - 1 && !DATA.decks[ui.deckIdx + 1].archived;
 
     const selectorLabel = curDeck
-      ? `${deckAllDone ? '✓ ' : ''}${curDeck.days}: ${curDeck.title} (${deckDoneCount(curDeck)}/${curDeck.cards.length})`
+      ? `${curDeck.archived ? '📦 ' : ''}${deckAllDone ? '✓ ' : ''}${curDeck.days}: ${curDeck.title} (${deckDoneCount(curDeck)}/${curDeck.cards.length})`
       : `⭐ Saved (${flaggedTotal})`;
 
     const rightActionHtml = !onResumeDeck
@@ -3054,6 +3107,16 @@
       }
     });
 
+    document.getElementById('toggle-archived-decks')?.addEventListener('click', () => {
+      ui.showArchivedDecks = !ui.showArchivedDecks;
+      renderApp();
+      if (ui.showArchivedDecks) {
+        requestAnimationFrame(() => {
+          document.getElementById('toggle-archived-decks')?.scrollIntoView({ block: 'start' });
+        });
+      }
+    });
+
     document.querySelectorAll('[data-pick-deck]').forEach(btn => {
       btn.addEventListener('click', () => {
         ui.deckIdx = btn.dataset.pickDeck === 'flagged' ? 'flagged' : Number(btn.dataset.pickDeck);
@@ -3198,7 +3261,7 @@
       });
 
       document.getElementById('next-deck-btn')?.addEventListener('click', () => {
-        if (typeof ui.deckIdx === 'number' && ui.deckIdx < DATA.decks.length - 1) {
+        if (typeof ui.deckIdx === 'number' && ui.deckIdx < DATA.decks.length - 1 && !DATA.decks[ui.deckIdx + 1].archived) {
           ui.deckIdx++;
           const firstOpen = DATA.decks[ui.deckIdx].cards.findIndex(c => !progress.doneCards[c.id]);
           ui.cardIdx = firstOpen !== -1 ? firstOpen : 0;
