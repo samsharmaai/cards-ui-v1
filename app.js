@@ -1031,9 +1031,23 @@
   }
 
   async function unlockWithPasscode(passcode) {
-    const res = await fetch('./vault.json', { cache: 'no-cache' });
+    let res;
+    try {
+      res = await fetch('./vault.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (_) {
+      res = await fetch('./vault.json');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    }
     const vault = await res.json();
-    const data = await decryptJsonWithPasscode(vault, passcode);
+    let data;
+    try {
+      data = await decryptJsonWithPasscode(vault, passcode);
+    } catch (err) {
+      const authErr = new Error('Decryption failed');
+      authErr.isAuthError = true;
+      throw authErr;
+    }
     SESSION_PASS = passcode.trim();
     return data;
   }
@@ -4620,8 +4634,14 @@
         renderApp();
         initSyncAfterUnlock();
         return;
-      } catch (_) {
-        localStorage.removeItem(LS_KEY);
+      } catch (err) {
+        if (err && err.isAuthError) {
+          localStorage.removeItem(LS_KEY);
+          renderLock('Saved access key did not match. Please re-enter it.');
+          return;
+        }
+        renderLock('Could not load data (check connection and refresh, or enter your key below).');
+        return;
       }
     }
     renderLock();
