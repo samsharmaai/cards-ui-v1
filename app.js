@@ -3492,7 +3492,7 @@
       stageHtml = `
         <div class="lab-meter-head">
           <span class="lab-status-pill ${isSolved ? 'ok' : (trapOn ? 'warn' : 'bad')}">${escHtml(isSolved ? (step.solvedBadge || '✓ Unclogged!') : (trapOn ? (step.trapBadge || '⚠ Bottleneck Worse!') : (step.goalBadge || 'Bottlenecked')))}</span>
-          <span style="font-size:13.5px;font-weight:800;color:${costVal > (step.baseCost || 1) ? 'var(--warn)' : 'var(--muted)'};">Cost: ${escHtml(step.costPrefix || '$')}${costVal}${escHtml(step.costSuffix || '/hr')}</span>
+          <span style="font-size:13.5px;font-weight:800;color:${costVal > (step.baseCost || 1) ? 'var(--warn)' : (costVal < (step.baseCost || 1) ? 'var(--success)' : 'var(--muted)')};">Cost: ${escHtml(step.costPrefix || '$')}${costVal}${escHtml(step.costSuffix || '/hr')}</span>
         </div>
         <div class="lab-gauge-group">${gaugesHtml}</div>
         <div class="lab-toggle-list">${togglesHtml}</div>
@@ -3560,6 +3560,163 @@
       if (picked !== undefined) {
         const right = picked === rd.ans;
         feedbackHtml = `<div class="lab-feedback ${right ? 'ok' : 'bad'}">${right ? '✓ ' : ''}${fmtText(rd.exp)}</div>`;
+      }
+    } else if (step.type === 'routerLab') {
+      const scenarios = step.scenarios || [];
+      const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0 });
+      const cur = scenarios[st.modeIdx] || scenarios[0];
+      const tiles = step.tiles || [];
+
+      const pillsHtml = scenarios.map((sc, i) => `
+        <button class="lab-constraint-pill ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(sc.label)}</button>
+      `).join('');
+
+      const tilesHtml = tiles.map(t => {
+        const isWin = cur && cur.winnerId === t.id;
+        const isRun = cur && cur.runnerId === t.id;
+        const cls = isWin ? 'winner' : (isRun ? 'runner' : '');
+        const badge = isWin
+          ? `<span class="lab-router-badge" style="color:var(--success);">✓ Best Fit</span>`
+          : (isRun
+              ? `<span class="lab-router-badge" style="color:var(--warn);">${escHtml(cur.runnerTag || 'Works, Runner-Up')}</span>`
+              : `<span class="lab-router-badge" style="color:var(--muted);">${escHtml(t.tag || '')}</span>`);
+        return `
+          <div class="lab-router-tile ${cls}">
+            ${badge}
+            <div style="font-size:14px;font-weight:800;line-height:1.25;">${escHtml(t.name)}</div>
+            <div style="font-size:11.5px;color:var(--muted);line-height:1.32;">${escHtml(t.sub || '')}</div>
+          </div>
+        `;
+      }).join('');
+
+      const metricsHtml = (cur && Array.isArray(cur.metrics) && cur.metrics.length)
+        ? `<div class="lab-mini-metrics">
+            ${cur.metrics.map(m => {
+              const color = m.tone === 'ok' ? 'var(--success)' : (m.tone === 'bad' ? 'var(--danger)' : (m.tone === 'warn' ? 'var(--warn)' : 'var(--primary)'));
+              return `
+                <div class="lab-mini-metric">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--muted);">
+                    <span>${escHtml(m.label)}</span>
+                    <span style="color:${color};font-weight:800;">${escHtml(m.text || '')}</span>
+                  </div>
+                  <div class="lab-mini-track">
+                    <div class="lab-mini-fill" style="width:${Math.max(6, Math.min(100, m.pct || 0))}%;background:${color};"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>`
+        : '';
+
+      stageHtml = `
+        <div style="display:flex;flex-direction:column;gap:7px;">
+          <div style="font-size:11.5px;font-weight:800;color:var(--muted);letter-spacing:0.05em;text-transform:uppercase;">${escHtml(step.promptLabel || 'TAP A CONSTRAINT')}</div>
+          <div class="lab-pill-grid">${pillsHtml}</div>
+        </div>
+        <div class="lab-router-grid ${tiles.length === 3 ? 'cols-3' : ''}">${tilesHtml}</div>
+        ${metricsHtml}
+      `;
+      if (cur && cur.note) {
+        feedbackHtml = `<div class="lab-feedback ok">${fmtText(cur.note)}</div>`;
+      }
+    } else if (step.type === 'curveLab') {
+      const defIdx = typeof step.defaultIdx === 'number' ? step.defaultIdx : 0;
+      const st = getLabStepState(p.id, ui.pStep, { stepIdx: defIdx, fixed: false });
+      const labels = step.xLabels || [];
+      const maxI = Math.max(0, labels.length - 1);
+      if (st.stepIdx > maxI) st.stepIdx = maxI;
+
+      const serA = st.fixed && step.fixedA ? step.fixedA : (step.seriesA || []);
+      const serB = st.fixed && step.fixedB ? step.fixedB : (step.seriesB || []);
+      const maxY = step.maxY || 1.0;
+      const padL = 26, padR = 12, padT = 14, padB = 22, w = 300, h = 136;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const toX = idx => padL + (maxI > 0 ? (idx / maxI) * plotW : 0);
+      const toY = val => padT + plotH - (Math.max(0, Math.min(maxY, val)) / maxY) * plotH;
+
+      const ptsA = serA.slice(0, st.stepIdx + 1).map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+      const ptsB = serB.slice(0, st.stepIdx + 1).map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+      const oldGhostB = (st.fixed && step.seriesB)
+        ? step.seriesB.slice(0, st.stepIdx + 1).map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
+        : '';
+
+      const curA = serA[st.stepIdx] ?? 0;
+      const curB = serB[st.stepIdx] ?? 0;
+      const bestIdx = typeof step.bestIdx === 'number' ? step.bestIdx : 2;
+      const bestX = toX(bestIdx);
+      const isDiverged = !st.fixed && st.stepIdx > bestIdx;
+      const isSweetSpot = st.fixed || st.stepIdx === bestIdx;
+      stepSolved = st.fixed || st.stepIdx >= bestIdx;
+
+      const statusText = st.fixed
+        ? (step.fixedBadge || '✓ Stabilized')
+        : (isDiverged ? (step.badBadge || '⚠ Diverging!') : (isSweetSpot ? (step.sweetBadge || '✓ Target Zone') : (step.earlyBadge || 'Stepping...')));
+      const statusTone = st.fixed || isSweetSpot ? 'ok' : (isDiverged ? 'bad' : 'warn');
+
+      stageHtml = `
+        <div class="lab-meter-head">
+          <span style="font-size:15px;font-weight:800;">${escHtml(step.xUnit || 'Step')} ${escHtml(String(labels[st.stepIdx] ?? st.stepIdx + 1))} / ${escHtml(String(labels[maxI] ?? maxI + 1))}</span>
+          <span class="lab-status-pill ${statusTone}">${escHtml(statusText)}</span>
+        </div>
+
+        <svg viewBox="0 0 ${w} ${h}" class="lab-curve-svg" aria-hidden="true">
+          <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+          <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+          <line x1="${bestX.toFixed(1)}" y1="${padT}" x2="${bestX.toFixed(1)}" y2="${padT + plotH}" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>
+          <text x="${bestX.toFixed(1)}" y="${padT - 3}" text-anchor="middle" fill="var(--success)" font-size="9.5" font-weight="800">${escHtml(step.bestLabel || 'Best')}</text>
+          ${oldGhostB ? `<polyline points="${oldGhostB}" fill="none" stroke="#f28b82" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.45"/>` : ''}
+          <polyline points="${ptsA}" fill="none" stroke="#5fd68a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <polyline points="${ptsB}" fill="none" stroke="${isDiverged ? '#f28b82' : '#fbbf24'}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curA).toFixed(1)}" r="4.5" fill="#5fd68a"/>
+          <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curB).toFixed(1)}" r="4.5" fill="${isDiverged ? '#f28b82' : '#fbbf24'}"/>
+          <text x="${padL}" y="${h - 4}" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[0] ?? 1))}</text>
+          <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[maxI] ?? maxI + 1))}</text>
+        </svg>
+
+        <div class="lab-curve-stats">
+          <div class="lab-readout-cell">
+            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">${escHtml(step.labelA || 'Series A')}</span>
+            <span style="font-size:15px;font-weight:800;color:#5fd68a;">${curA.toFixed(2)}</span>
+          </div>
+          <div class="lab-readout-cell">
+            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">${escHtml(step.labelB || 'Series B')}</span>
+            <span style="font-size:15px;font-weight:800;color:${isDiverged ? 'var(--danger)' : '#fbbf24'};">${curB.toFixed(2)}</span>
+          </div>
+          <div class="lab-readout-cell">
+            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">Gap</span>
+            <span style="font-size:15px;font-weight:800;color:${isDiverged ? 'var(--danger)' : 'var(--text)'};">+${Math.max(0, curB - curA).toFixed(2)}</span>
+          </div>
+        </div>
+
+        <div class="lab-control-row">
+          <div style="min-width:0;">
+            <div style="font-size:14px;font-weight:700;">${escHtml(step.stepperLabel || 'Step Forward')}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.stepperHint || '')}</div>
+          </div>
+          <div class="lab-stepper">
+            <button class="lab-step-btn" data-lab-curve-step="-1" ${st.stepIdx <= 0 ? 'disabled' : ''}>−</button>
+            <span class="lab-step-val">${escHtml(String(labels[st.stepIdx] ?? st.stepIdx + 1))}</span>
+            <button class="lab-step-btn" data-lab-curve-step="1" ${st.stepIdx >= maxI ? 'disabled' : ''}>+</button>
+          </div>
+        </div>
+
+        ${step.fixLabel ? `
+          <button class="lab-toggle ${st.fixed ? 'on' : ''}" id="lab-curve-fix-btn">
+            <div style="min-width:0;">
+              <div style="font-size:14px;font-weight:700;">${escHtml(step.fixLabel)}</div>
+              ${step.fixSub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.fixSub)}</div>` : ''}
+            </div>
+            <span class="lab-switch-pill" aria-hidden="true"></span>
+          </button>
+        ` : ''}
+      `;
+
+      const noteTxt = st.fixed
+        ? (step.fixedNote || '')
+        : (isDiverged ? (step.divergeNote || '') : (isSweetSpot ? (step.sweetNote || '') : (step.earlyNote || '')));
+      if (noteTxt) {
+        feedbackHtml = `<div class="lab-feedback ${statusTone}">${fmtText(noteTxt)}</div>`;
       }
     } else if (step.type === 'summary') {
       const rulesHtml = (step.rules || []).map((rule, idx) => `
@@ -4942,6 +5099,34 @@
             st.roundIdx++;
             preserveScrollAndRender();
           }
+        });
+
+        document.querySelectorAll('[data-lab-curve-step]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!curStepObj || !Array.isArray(curStepObj.xLabels)) return;
+            const delta = Number(btn.dataset.labCurveStep);
+            const maxI = Math.max(0, curStepObj.xLabels.length - 1);
+            const defIdx = typeof curStepObj.defaultIdx === 'number' ? curStepObj.defaultIdx : 0;
+            const st = getLabStepState(curP.id, ui.pStep, { stepIdx: defIdx, fixed: false });
+            const nextIdx = Math.max(0, Math.min(maxI, st.stepIdx + delta));
+            if (nextIdx !== st.stepIdx) {
+              st.stepIdx = nextIdx;
+              preserveScrollAndRender();
+            }
+          });
+        });
+
+        document.getElementById('lab-curve-fix-btn')?.addEventListener('click', () => {
+          if (!curStepObj || !Array.isArray(curStepObj.xLabels)) return;
+          const maxI = Math.max(0, curStepObj.xLabels.length - 1);
+          const defIdx = typeof curStepObj.defaultIdx === 'number' ? curStepObj.defaultIdx : 0;
+          const bestIdx = typeof curStepObj.bestIdx === 'number' ? curStepObj.bestIdx : 2;
+          const st = getLabStepState(curP.id, ui.pStep, { stepIdx: defIdx, fixed: false });
+          st.fixed = !st.fixed;
+          if (st.fixed && st.stepIdx <= bestIdx) {
+            st.stepIdx = Math.min(maxI, bestIdx + 4);
+          }
+          preserveScrollAndRender();
         });
 
         document.getElementById('lab-replay-btn')?.addEventListener('click', () => {

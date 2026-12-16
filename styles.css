@@ -2573,6 +2573,116 @@ html, body {
   background: var(--bg);
 }
 
+/* Router Lab (Constraint Switcher) */
+.lab-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.lab-constraint-pill {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 7.5px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+}
+
+.lab-constraint-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
+  font-weight: 800;
+}
+
+.lab-constraint-pill:active {
+  transform: scale(0.96);
+}
+
+.lab-router-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.lab-router-grid.cols-3 {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 600px) {
+  .lab-router-grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.lab-router-tile {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 11px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0.56;
+  transition: opacity 0.22s ease, border-color 0.22s ease, background 0.22s ease, transform 0.22s ease;
+}
+
+.lab-router-tile.winner {
+  opacity: 1;
+  border-color: var(--success);
+  background: rgba(95, 214, 138, 0.12);
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px rgba(95, 214, 138, 0.25);
+}
+
+.lab-router-tile.runner {
+  opacity: 0.88;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.lab-router-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lab-mini-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.lab-mini-metric {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* Curve Lab (Interactive SVG Chart) */
+.lab-curve-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.lab-curve-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
 @media (min-width: 768px) {
   .app-shell {
     max-width: 780px;
