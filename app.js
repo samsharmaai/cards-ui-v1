@@ -107,12 +107,14 @@
     lastSyncedAt: 0,
     picker: null,
     showArchivedDecks: false,
+    showArchivedPrinciples: false,
     showQueueDrawer: false,
     queueTab: 'card',
     selectedText: '',
     queueStatus: '',
     queueStatusKind: '',
-    queueCustomInput: ''
+    queueCustomInput: '',
+    labState: {}
   };
 
   applyFontScale(ui.fontScale);
@@ -123,6 +125,9 @@
       const decks = getAllDecks();
       const curDeckId = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx])
         ? decks[ui.deckIdx].id
+        : null;
+      const curPId = (DATA.principles && DATA.principles[ui.pIdx])
+        ? DATA.principles[ui.pIdx].id
         : null;
       localStorage.setItem(LS_UI, JSON.stringify({
         tab: ui.tab,
@@ -137,6 +142,7 @@
         quizFilter: ui.quizFilter,
         qIdx: ui.qIdx,
         pIdx: ui.pIdx,
+        pId: curPId,
         pView: ui.pView,
         pStep: ui.pStep,
         timerOn: ui.timerOn
@@ -942,6 +948,18 @@
     return { deckIdx: lastActiveIdx !== -1 ? lastActiveIdx : 0, cardIdx: 0 };
   }
 
+  function findPrincipleTarget() {
+    const list = (DATA && Array.isArray(DATA.principles)) ? DATA.principles : [];
+    if (!list.length) return 0;
+    let lastActiveIdx = -1;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].archived) continue;
+      lastActiveIdx = i;
+      if (!progress.donePrinciples[list[i].id]) return i;
+    }
+    return lastActiveIdx !== -1 ? lastActiveIdx : 0;
+  }
+
   function scrollActivePickerIntoView() {
     requestAnimationFrame(() => {
       const activeItem = document.querySelector('.picker-item.active');
@@ -1242,9 +1260,9 @@
             ui.quizFilter = qt.quizFilter;
             ui.qIdx = qt.qIdx;
           }
-          if (DATA && Array.isArray(DATA.principles) && DATA.principles[ui.pIdx] && progress.donePrinciples[DATA.principles[ui.pIdx].id]) {
-            const nextP = DATA.principles.findIndex(p => !progress.donePrinciples[p.id]);
-            if (nextP !== -1) ui.pIdx = nextP;
+          if (DATA && Array.isArray(DATA.principles) && DATA.principles[ui.pIdx] && (DATA.principles[ui.pIdx].archived || progress.donePrinciples[DATA.principles[ui.pIdx].id])) {
+            ui.pIdx = findPrincipleTarget();
+            ui.pStep = 0;
           }
         }
         saveUiState();
@@ -1598,8 +1616,8 @@
     ui.quizFilter = quizTarget.quizFilter;
     ui.qIdx = quizTarget.qIdx;
     if (DATA && Array.isArray(DATA.principles) && DATA.principles.length) {
-      const nextP = DATA.principles.findIndex(p => !progress.donePrinciples[p.id]);
-      ui.pIdx = nextP !== -1 ? nextP : 0;
+      ui.pIdx = findPrincipleTarget();
+      ui.pStep = 0;
     }
     dealChillRound(false);
 
@@ -1660,14 +1678,18 @@
             }
           }
         }
-        if (typeof saved.pIdx === 'number' && DATA.principles && saved.pIdx >= 0 && saved.pIdx < DATA.principles.length) {
-          ui.pIdx = saved.pIdx;
+        if (typeof saved.pId === 'string' && DATA.principles) {
+          const byPId = DATA.principles.findIndex(item => item.id === saved.pId && !item.archived);
+          if (byPId !== -1) {
+            ui.pIdx = byPId;
+            const maxS = principleMaxStep(DATA.principles[byPId]);
+            if (typeof saved.pStep === 'number' && saved.pStep >= 0 && saved.pStep <= maxS) {
+              ui.pStep = saved.pStep;
+            }
+          }
         }
         if (saved.pView === 'step' || saved.pView === 'full') {
           ui.pView = saved.pView;
-        }
-        if (typeof saved.pStep === 'number' && saved.pStep >= 0 && saved.pStep <= 4) {
-          ui.pStep = saved.pStep;
         }
         const validSets = getQuizSets();
         if (saved.quizFilter === 'ALL' || saved.quizFilter === 'MISSED' || saved.quizFilter === 'WEAKEST' || validSets.includes(saved.quizFilter)) {
@@ -2197,31 +2219,54 @@
 
     if (ui.picker === 'principle') {
       const list = DATA.principles || [];
-      const doneCnt = list.filter(p => !!progress.donePrinciples[p.id]).length;
-      const rows = list.map((p, idx) => {
+      const activeEntries = [];
+      const archivedEntries = [];
+      list.forEach((p, idx) => {
+        if (p.archived) archivedEntries.push({ p, idx });
+        else activeEntries.push({ p, idx });
+      });
+
+      const activeDone = activeEntries.filter(({ p }) => !!progress.donePrinciples[p.id]).length;
+
+      const renderPRow = (p, idx, isArchived) => {
         const done = !!progress.donePrinciples[p.id];
         const active = ui.pIdx === idx;
         const prefix = done ? '✓ ' : (active ? '▶ ' : '');
+        const badgeIcon = p.lab ? '🧪 ' : '';
+        const label = p.lab ? `${p.shortLabel || `Lab ${p.num}`} • ${p.title}` : `${p.num}. ${p.title}`;
+        const styleAttr = isArchived && !active ? ' style="opacity:0.76;"' : '';
         return `
-          <button class="picker-item ${active ? 'active' : ''} ${done && !active ? 'done-item' : ''}" data-pick-principle="${idx}">
+          <button class="picker-item ${active ? 'active' : ''} ${done && !active ? 'done-item' : ''}" data-pick-principle="${idx}"${styleAttr}>
             <div style="min-width:0;">
-              <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${prefix}${p.num}. ${p.title}</div>
-              <div style="font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.35;">${p.guideScope || p.sec}</div>
+              <div style="font-size:14.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${prefix}${badgeIcon}${escHtml(label)}</div>
+              <div style="font-size:12.5px;color:var(--muted);margin-top:2px;line-height:1.35;">${escHtml(p.guideScope || p.sec || '')}</div>
             </div>
             <span style="font-size:13px;font-weight:700;color:${done ? 'var(--success)' : 'var(--muted)'};white-space:nowrap;">${done ? '✓' : '○'}</span>
           </button>
         `;
-      }).join('');
+      };
+
+      const activeRows = activeEntries.map(({ p, idx }) => renderPRow(p, idx, false)).join('');
+      const archivedRows = archivedEntries.map(({ p, idx }) => renderPRow(p, idx, true)).join('');
+
+      const archivedSection = archivedEntries.length > 0 ? `
+        <button class="picker-item" id="toggle-archived-principles" style="margin-top:6px;background:transparent;border-style:dashed;opacity:0.86;">
+          <div style="font-size:13.5px;font-weight:700;color:var(--muted);">📦 Archived Guides (${archivedEntries.length})</div>
+          <span style="font-size:13px;font-weight:700;color:var(--muted);">${ui.showArchivedPrinciples ? '▾' : '▸'}</span>
+        </button>
+        ${ui.showArchivedPrinciples ? archivedRows : ''}
+      ` : '';
 
       return `
         <div class="drawer-backdrop" id="picker-backdrop">
-          <div class="drawer-sheet" role="dialog" aria-label="First Principles Modules">
+          <div class="drawer-sheet" role="dialog" aria-label="Interactive Principles">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <div style="font-size:18px;font-weight:800;">First Principles (${doneCnt}/${list.length})</div>
+              <div style="font-size:18px;font-weight:800;">Interactive Labs (${activeDone}/${activeEntries.length})</div>
               <button class="icon-btn" id="picker-close-btn" aria-label="Close" style="padding:7px 11px;font-size:14px;">✕</button>
             </div>
             <div class="picker-list">
-              ${rows}
+              ${activeRows}
+              ${archivedSection}
             </div>
           </div>
         </div>
@@ -3113,7 +3158,461 @@
   }
 
   function principleMaxStep(p) {
+    if (p && p.lab && Array.isArray(p.lab.steps) && p.lab.steps.length) {
+      return p.lab.steps.length - 1;
+    }
     return (p && p.visual && (p.visual.html || p.visual.svg)) ? 4 : 3;
+  }
+
+  function getLabStepState(pId, stepIdx, defaults) {
+    if (!ui.labState) ui.labState = {};
+    const key = `${pId}:${stepIdx}`;
+    if (!ui.labState[key]) {
+      ui.labState[key] = JSON.parse(JSON.stringify(defaults || {}));
+    }
+    return ui.labState[key];
+  }
+
+  function renderInteractiveLab(p, list) {
+    const steps = (p.lab && Array.isArray(p.lab.steps)) ? p.lab.steps : [];
+    if (!steps.length) return '';
+    if (ui.pStep < 0 || ui.pStep >= steps.length) ui.pStep = 0;
+
+    const step = steps[ui.pStep];
+    const isDone = !!progress.donePrinciples[p.id];
+    const activeLabs = list.filter(item => !item.archived);
+    const activeLabPos = activeLabs.findIndex(item => item.id === p.id);
+    const hasNextActiveLab = activeLabPos !== -1 && activeLabPos < activeLabs.length - 1;
+    const selectorTitle = `${isDone ? '✓ ' : ''}🧪 ${p.shortLabel || `Lab ${p.num}`}: ${p.title}`;
+
+    const stepDotsHtml = steps.map((_, idx) => {
+      let cls = 'cdot';
+      if (idx < ui.pStep) cls += ' done';
+      if (idx === ui.pStep) cls += ' current';
+      return `<div class="${cls}" data-pstep="${idx}"></div>`;
+    }).join('');
+
+    let stageHtml = '';
+    let feedbackHtml = '';
+    let stepSolved = true;
+
+    if (step.type === 'flowCompare') {
+      const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0 });
+      const modes = step.modes || [];
+      const cur = modes[st.modeIdx] || modes[0];
+      const modeBtns = modes.map((m, i) => `
+        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+      `).join('');
+      const rightBlocks = (cur.rightBlocks || []).map(b => `
+        <div class="lab-tray-pill" style="background:${b.color};">
+          <span>${escHtml(b.label)}</span>
+          ${b.meta ? `<span style="opacity:0.85;">${escHtml(b.meta)}</span>` : ''}
+        </div>
+      `).join('');
+      stageHtml = `
+        <div class="lab-mode-seg">${modeBtns}</div>
+        <div class="lab-flow-row">
+          <div class="lab-flow-node accent">
+            <div style="font-size:11px;font-weight:800;color:var(--primary);text-transform:uppercase;letter-spacing:0.05em;">${escHtml(cur.leftKicker || '')}</div>
+            <div style="font-size:15px;font-weight:800;">${escHtml(cur.leftTitle || '')}</div>
+            <div style="font-size:12.5px;color:var(--muted);line-height:1.4;">${fmtText(cur.leftDesc || '')}</div>
+          </div>
+          <div class="lab-flow-pipe">
+            <span class="lab-pipe-arrow">→</span>
+            <span style="font-size:10.5px;font-weight:700;color:var(--muted);text-align:center;max-width:56px;line-height:1.2;">${escHtml(cur.pipeLabel || '')}</span>
+          </div>
+          <div class="lab-flow-node ${cur.rightTone || 'ok'}">
+            <div style="font-size:11px;font-weight:800;color:${cur.rightTone === 'warn' ? 'var(--danger)' : 'var(--success)'};text-transform:uppercase;letter-spacing:0.05em;">${escHtml(cur.rightKicker || '')}</div>
+            <div style="font-size:15px;font-weight:800;">${escHtml(cur.rightTitle || '')}</div>
+            <div class="lab-tray-blocks">${rightBlocks}</div>
+          </div>
+        </div>
+      `;
+      if (cur.note) {
+        feedbackHtml = `<div class="lab-feedback ${cur.noteTone || ''}">${fmtText(cur.note)}</div>`;
+      }
+    } else if (step.type === 'stackCompare') {
+      const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0 });
+      const modes = step.modes || [];
+      const cur = modes[st.modeIdx] || modes[0];
+      const segs = cur.segments || [];
+      const total = Math.round(segs.reduce((s, x) => s + (x.value || 0), 0) * 10) / 10;
+      const limit = step.limit || 24;
+      const scaleMax = step.scaleMax || Math.max(limit * 1.5, total);
+      const isSafe = total <= limit;
+      const limitPct = Math.min(92, Math.max(12, Math.round((limit / scaleMax) * 100)));
+
+      const modeBtns = modes.map((m, i) => `
+        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+      `).join('');
+
+      const barsHtml = segs.map(seg => {
+        const w = Math.max(0, Math.min(100, (seg.value / scaleMax) * 100));
+        return `<div class="lab-stack-seg" style="width:${w.toFixed(1)}%;background:${seg.color};">${w >= 12 ? `${seg.value}` : ''}</div>`;
+      }).join('');
+
+      const legendHtml = segs.filter(s => s.value > 0).map(seg => `
+        <span class="lab-legend-item">
+          <span class="lab-legend-dot" style="background:${seg.color};"></span>
+          <span>${escHtml(seg.label)}: <strong>${seg.value} ${escHtml(step.unit || '')}</strong></span>
+        </span>
+      `).join('');
+
+      stageHtml = `
+        <div class="lab-mode-seg">${modeBtns}</div>
+        <div class="lab-meter-head">
+          <div>
+            <span class="lab-meter-total" style="color:${isSafe ? 'var(--success)' : 'var(--danger)'};">${total} ${escHtml(step.unit || '')}</span>
+            <span style="font-size:13.5px;color:var(--muted);font-weight:700;"> / ${limit} ${escHtml(step.unit || '')}</span>
+          </div>
+          <span class="lab-status-pill ${isSafe ? 'ok' : 'bad'}">${escHtml(isSafe ? (cur.safeBadge || '✓ Fits') : (cur.crashBadge || '💥 Overflow'))}</span>
+        </div>
+        <div class="lab-stack-wrap">
+          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;">
+            <span class="lab-limit-tag">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
+          </div>
+          <div class="lab-stack-track ${isSafe ? 'safe' : 'crash'}">${barsHtml}</div>
+        </div>
+        <div class="lab-legend">${legendHtml}</div>
+      `;
+      if (cur.note) {
+        feedbackHtml = `<div class="lab-feedback ${isSafe ? 'ok' : 'bad'}">${fmtText(cur.note)}</div>`;
+      }
+    } else if (step.type === 'stackLab') {
+      const defStepperIdx = (step.stepper && typeof step.stepper.defaultIdx === 'number') ? step.stepper.defaultIdx : 0;
+      const st = getLabStepState(p.id, ui.pStep, { stepValIdx: defStepperIdx, toggles: {}, lastMsg: '', lastTone: '' });
+      const curStepVal = step.stepper ? step.stepper.values[st.stepValIdx] : 1;
+      const computedSegs = (step.segments || []).map(seg => {
+        let val = seg.base;
+        if (seg.scaleWithStepper && step.stepper && step.stepper.baseVal) {
+          val = val * (curStepVal / step.stepper.baseVal);
+        }
+        (step.toggles || []).forEach(tg => {
+          if (st.toggles[tg.id] && tg.multipliers && tg.multipliers[seg.id] !== undefined) {
+            val = val * tg.multipliers[seg.id];
+          }
+        });
+        return { ...seg, value: Math.round(val * 10) / 10 };
+      });
+      const total = Math.round(computedSegs.reduce((s, x) => s + x.value, 0) * 10) / 10;
+      const limit = step.limit || 24;
+      const scaleMax = step.scaleMax || 44;
+      const isSafe = total <= limit;
+      stepSolved = isSafe;
+      const limitPct = Math.min(92, Math.max(15, Math.round((limit / scaleMax) * 100)));
+
+      const barsHtml = computedSegs.map(seg => {
+        const w = Math.max(0, Math.min(100, (seg.value / scaleMax) * 100));
+        return `<div class="lab-stack-seg" style="width:${w.toFixed(1)}%;background:${seg.color};">${w >= 11 ? `${seg.value}` : ''}</div>`;
+      }).join('');
+
+      const legendHtml = computedSegs.map(seg => `
+        <span class="lab-legend-item">
+          <span class="lab-legend-dot" style="background:${seg.color};"></span>
+          <span>${escHtml(seg.label)}: <strong>${seg.value} ${escHtml(step.unit || '')}</strong></span>
+        </span>
+      `).join('');
+
+      const stepperHtml = step.stepper ? `
+        <div class="lab-control-row">
+          <div style="min-width:0;">
+            <div style="font-size:14px;font-weight:700;">${escHtml(step.stepper.label)}</div>
+            ${step.stepper.hint ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.stepper.hint)}</div>` : ''}
+          </div>
+          <div class="lab-stepper">
+            <button class="lab-step-btn" data-lab-stepper="-1" ${st.stepValIdx <= 0 ? 'disabled' : ''}>−</button>
+            <span class="lab-step-val">${curStepVal}</span>
+            <button class="lab-step-btn" data-lab-stepper="1" ${st.stepValIdx >= step.stepper.values.length - 1 ? 'disabled' : ''}>+</button>
+          </div>
+        </div>
+      ` : '';
+
+      const togglesHtml = (step.toggles || []).map(tg => {
+        const isOn = !!st.toggles[tg.id];
+        const cls = isOn ? (tg.trap ? 'trap-on' : 'on') : '';
+        return `
+          <button class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
+            <div style="min-width:0;">
+              <div style="font-size:14px;font-weight:700;">${escHtml(tg.label)}</div>
+              ${tg.sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(tg.sub)}</div>` : ''}
+            </div>
+            <span class="lab-switch-pill" aria-hidden="true"></span>
+          </button>
+        `;
+      }).join('');
+
+      stageHtml = `
+        <div class="lab-meter-head">
+          <div>
+            <span class="lab-meter-total" style="color:${isSafe ? 'var(--success)' : 'var(--danger)'};">${total} ${escHtml(step.unit || '')}</span>
+            <span style="font-size:13.5px;color:var(--muted);font-weight:700;"> / ${limit} ${escHtml(step.unit || '')}</span>
+          </div>
+          <span class="lab-status-pill ${isSafe ? 'ok' : 'bad'}">${escHtml(isSafe ? (step.solvedBadge || '✓ Fits!') : (step.goalBadge || `Goal: ≤ ${limit} ${step.unit || ''}`))}</span>
+        </div>
+        <div class="lab-stack-wrap">
+          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;">
+            <span class="lab-limit-tag">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
+          </div>
+          <div class="lab-stack-track ${isSafe ? 'safe' : 'crash'}">${barsHtml}</div>
+        </div>
+        <div class="lab-legend">${legendHtml}</div>
+        ${stepperHtml}
+        <div class="lab-toggle-list">${togglesHtml}</div>
+      `;
+
+      if (st.lastMsg && st.lastTone === 'warn') {
+        feedbackHtml = `<div class="lab-feedback warn">${fmtText(st.lastMsg)}</div>`;
+      } else if (isSafe) {
+        feedbackHtml = `<div class="lab-feedback ok">${fmtText(step.solvedNote || 'Fits safely under the limit!')}</div>`;
+      } else if (st.lastMsg) {
+        feedbackHtml = `<div class="lab-feedback">${fmtText(st.lastMsg)}</div>`;
+      } else if (step.idleNote) {
+        feedbackHtml = `<div class="lab-feedback bad">${fmtText(step.idleNote)}</div>`;
+      }
+    } else if (step.type === 'shardLab') {
+      const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0, phaseIdx: 0 });
+      const modes = step.modes || [];
+      const cur = modes[st.modeIdx] || modes[0];
+      const phases = cur.animPhases || null;
+      const activePhase = phases ? (phases[st.phaseIdx] || phases[0]) : null;
+      const limit = cur.limit || 80;
+      const usedPerNode = activePhase ? activePhase.used : cur.used;
+      const tempAdd = activePhase ? (activePhase.temp || 0) : 0;
+      const isSafe = (usedPerNode + tempAdd) <= limit;
+      stepSolved = isSafe;
+
+      const modeBtns = modes.map((m, i) => `
+        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+      `).join('');
+
+      const nodesHtml = (cur.nodes || []).map((nodeName, nIdx) => {
+        const basePct = Math.min(100, Math.round((usedPerNode / Math.max(limit, usedPerNode + tempAdd)) * 100));
+        const tempPct = tempAdd > 0 ? Math.min(100 - basePct, Math.round((tempAdd / Math.max(limit, usedPerNode + tempAdd)) * 100)) : 0;
+        const barColor = isSafe ? 'var(--success)' : 'var(--danger)';
+        const isPulsing = activePhase && activePhase.pulse;
+        return `
+          <div class="lab-chip-card ${isSafe ? 'safe' : 'crash'} ${isPulsing ? 'pulse' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span style="font-size:13px;font-weight:800;">${escHtml(nodeName)}</span>
+              <span style="font-size:12px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums;">${usedPerNode + tempAdd}/${limit} ${escHtml(step.unit || '')}</span>
+            </div>
+            <div class="lab-mini-track">
+              <div class="lab-mini-fill" style="width:${basePct}%;background:${barColor};"></div>
+              ${tempPct > 0 ? `<div class="lab-mini-fill" style="width:${tempPct}%;background:var(--primary);"></div>` : ''}
+            </div>
+            <div style="font-size:11.5px;color:var(--muted);">${escHtml(cur.nodeSub || '')}${cur.nodes.length > 1 && cur.shardTag ? ` • ${escHtml(cur.shardTag)} ${nIdx + 1}/${cur.nodes.length}` : ''}</div>
+          </div>
+        `;
+      }).join('');
+
+      const animBtnHtml = phases ? `
+        <button class="sec-btn" id="lab-shard-step-btn" style="width:100%;padding:11px 14px;font-size:13.5px;border:1px solid var(--primary);color:var(--primary);">
+          ${escHtml(activePhase.btnLabel || '▶ Step Next Phase')}
+        </button>
+      ` : '';
+
+      stageHtml = `
+        <div class="lab-mode-seg">${modeBtns}</div>
+        <div class="lab-chip-grid ${(cur.nodes || []).length === 1 ? 'single' : ''}">
+          ${nodesHtml}
+        </div>
+        ${animBtnHtml}
+      `;
+      const noteText = (activePhase && activePhase.note) ? activePhase.note : cur.note;
+      if (noteText) {
+        feedbackHtml = `<div class="lab-feedback ${isSafe ? 'ok' : 'bad'}">${fmtText(noteText)}</div>`;
+      }
+    } else if (step.type === 'gaugeLab') {
+      const st = getLabStepState(p.id, ui.pStep, { toggles: {}, lastMsg: '', lastTone: '' });
+      const vals = {};
+      (step.gauges || []).forEach(g => { vals[g.id] = g.base; });
+      let costVal = step.baseCost || 1;
+      let trapOn = false;
+      (step.toggles || []).forEach(tg => {
+        if (!st.toggles[tg.id]) return;
+        if (tg.trap) trapOn = true;
+        if (tg.deltas) {
+          Object.keys(tg.deltas).forEach(gid => {
+            if (vals[gid] !== undefined) vals[gid] += tg.deltas[gid];
+          });
+        }
+        if (tg.costMult) costVal = Math.round(costVal * tg.costMult * 10) / 10;
+      });
+      // Apply multiplicative trap factor last so trap visibly worsens primary utilization
+      (step.toggles || []).forEach(tg => {
+        if (st.toggles[tg.id] && tg.multipliers) {
+          Object.keys(tg.multipliers).forEach(gid => {
+            if (vals[gid] !== undefined) vals[gid] = Math.round(vals[gid] * tg.multipliers[gid]);
+          });
+        }
+      });
+      Object.keys(vals).forEach(gid => {
+        vals[gid] = Math.max(2, Math.min(100, Math.round(vals[gid])));
+      });
+
+      const targetVal = vals[step.targetGaugeId] || 0;
+      const isSolved = targetVal >= (step.targetMin || 90) && !trapOn;
+      stepSolved = isSolved;
+
+      const gaugesHtml = (step.gauges || []).map(g => {
+        const v = vals[g.id];
+        let color = 'var(--primary)';
+        if (g.goodHigh) {
+          color = v >= 85 ? 'var(--success)' : (v >= 55 ? 'var(--warn)' : 'var(--danger)');
+        } else {
+          color = v >= 88 ? 'var(--danger)' : (v >= 65 ? 'var(--warn)' : 'var(--success)');
+        }
+        return `
+          <div class="lab-gauge-row">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:700;">
+              <span>${escHtml(g.label)}</span>
+              <span style="color:${color};font-variant-numeric:tabular-nums;">${v}%</span>
+            </div>
+            <div class="lab-gauge-track">
+              <div class="lab-gauge-fill" style="width:${v}%;background:${color};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const togglesHtml = (step.toggles || []).map(tg => {
+        const isOn = !!st.toggles[tg.id];
+        const cls = isOn ? (tg.trap ? 'trap-on' : 'on') : '';
+        return `
+          <button class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
+            <div style="min-width:0;">
+              <div style="font-size:14px;font-weight:700;">${escHtml(tg.label)}</div>
+              ${tg.sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(tg.sub)}</div>` : ''}
+            </div>
+            <span class="lab-switch-pill" aria-hidden="true"></span>
+          </button>
+        `;
+      }).join('');
+
+      stageHtml = `
+        <div class="lab-meter-head">
+          <span class="lab-status-pill ${isSolved ? 'ok' : (trapOn ? 'warn' : 'bad')}">${escHtml(isSolved ? (step.solvedBadge || '✓ Unclogged!') : (trapOn ? (step.trapBadge || '⚠ Bottleneck Worse!') : (step.goalBadge || 'Bottlenecked')))}</span>
+          <span style="font-size:13.5px;font-weight:800;color:${costVal > (step.baseCost || 1) ? 'var(--warn)' : 'var(--muted)'};">Cost: ${escHtml(step.costPrefix || '$')}${costVal}${escHtml(step.costSuffix || '/hr')}</span>
+        </div>
+        <div class="lab-gauge-group">${gaugesHtml}</div>
+        <div class="lab-toggle-list">${togglesHtml}</div>
+      `;
+
+      if (trapOn && st.lastMsg) {
+        feedbackHtml = `<div class="lab-feedback warn">${fmtText(st.lastMsg)}</div>`;
+      } else if (isSolved) {
+        feedbackHtml = `<div class="lab-feedback ok">${fmtText(step.solvedNote || 'Target reached cleanly!')}</div>`;
+      } else if (st.lastMsg) {
+        feedbackHtml = `<div class="lab-feedback">${fmtText(st.lastMsg)}</div>`;
+      } else if (step.idleNote) {
+        feedbackHtml = `<div class="lab-feedback bad">${fmtText(step.idleNote)}</div>`;
+      }
+    } else if (step.type === 'tapCheck') {
+      const rounds = step.rounds || [];
+      const st = getLabStepState(p.id, ui.pStep, { roundIdx: 0, picks: {} });
+      if (st.roundIdx >= rounds.length) st.roundIdx = 0;
+      const rd = rounds[st.roundIdx];
+      const picked = st.picks[st.roundIdx];
+      const allAnswered = rounds.every((_, idx) => st.picks[idx] !== undefined);
+      stepSolved = allAnswered;
+
+      const rdDots = rounds.map((_, idx) => {
+        const pk = st.picks[idx];
+        let cls = 'cdot';
+        if (pk !== undefined) cls += (pk === rounds[idx].ans ? ' done' : ' wrong');
+        if (idx === st.roundIdx) cls += ' current';
+        return `<div class="${cls}" data-lab-check-round="${idx}"></div>`;
+      }).join('');
+
+      const cellsHtml = (rd.readouts || []).map(r => `
+        <div class="lab-readout-cell">
+          <span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">${escHtml(r.label)}</span>
+          <span style="font-size:15px;font-weight:800;color:${r.tone === 'bad' ? 'var(--danger)' : (r.tone === 'ok' ? 'var(--success)' : (r.tone === 'warn' ? 'var(--warn)' : 'var(--text)'))};">${escHtml(r.value)}</span>
+        </div>
+      `).join('');
+
+      const optsHtml = (rd.opts || []).map((opt, oi) => {
+        let cls = 'lab-check-opt';
+        let prefix = '';
+        if (picked !== undefined) {
+          if (oi === rd.ans) { cls += ' correct'; prefix = '✓ '; }
+          else if (oi === picked) { cls += ' wrong'; prefix = '✕ '; }
+          else cls += ' dim';
+        }
+        return `<button class="${cls}" data-lab-check-opt="${oi}">${prefix}${escHtml(opt)}</button>`;
+      }).join('');
+
+      const nextRoundBtn = (picked !== undefined && st.roundIdx < rounds.length - 1)
+        ? `<button class="sec-btn" id="lab-check-next-round" style="width:100%;padding:11px;font-size:14px;border:1px solid var(--primary);color:var(--primary);">Next Check (${st.roundIdx + 2}/${rounds.length}) →</button>`
+        : '';
+
+      stageHtml = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="font-size:12px;font-weight:800;color:var(--muted);">CHECK ${st.roundIdx + 1} OF ${rounds.length}</span>
+          <div style="width:96px;display:flex;gap:5px;">${rdDots}</div>
+        </div>
+        <div class="lab-readout-grid">${cellsHtml}</div>
+        <div style="font-size:14.5px;font-weight:700;line-height:1.4;">${fmtText(rd.prompt)}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">${optsHtml}</div>
+        ${nextRoundBtn}
+      `;
+
+      if (picked !== undefined) {
+        const right = picked === rd.ans;
+        feedbackHtml = `<div class="lab-feedback ${right ? 'ok' : 'bad'}">${right ? '✓ ' : ''}${fmtText(rd.exp)}</div>`;
+      }
+    } else if (step.type === 'summary') {
+      const rulesHtml = (step.rules || []).map((rule, idx) => `
+        <div class="lab-summary-rule">
+          <span style="font-size:14px;font-weight:800;color:var(--success);flex-shrink:0;">${idx + 1}.</span>
+          <span>${fmtText(rule)}</span>
+        </div>
+      `).join('');
+      stageHtml = `
+        <div style="display:flex;flex-direction:column;gap:9px;">
+          ${rulesHtml}
+        </div>
+        <button class="sec-btn" id="lab-replay-btn" style="width:100%;padding:11px;font-size:14px;">↻ Replay Lab from Step 1</button>
+      `;
+    }
+
+    const isLastStep = ui.pStep >= steps.length - 1;
+    const ctaText = isLastStep
+      ? (isDone ? (hasNextActiveLab ? '✓ Mastered • Next Lab →' : '✓ Lab Mastered') : '✓ Mark Lab Mastered')
+      : (step.cta || 'Continue →');
+    const ctaCls = (isLastStep || stepSolved) ? 'success-btn' : 'primary-btn';
+    const ctaId = isLastStep ? 'p-got-it' : 'p-next-step';
+
+    return `
+      <div class="selector-bar">
+        <button class="dropdown-btn" id="open-principle-picker">
+          <span class="dropdown-btn-label">${escHtml(selectorTitle)}</span>
+          <span class="dropdown-caret">▾</span>
+        </button>
+        <span style="font-size:12.5px;font-weight:700;color:var(--muted);white-space:nowrap;">${ui.pStep + 1}/${steps.length}</span>
+      </div>
+
+      <div class="card-dots">${stepDotsHtml}</div>
+
+      <div class="lab-scroll" id="principle-card-box">
+        <div style="display:flex;flex-direction:column;gap:5px;padding:2px 2px 0;">
+          <div class="lab-kicker">${escHtml(step.kicker || `STEP ${ui.pStep + 1} OF ${steps.length}`)}</div>
+          <div class="lab-title">${escHtml(step.title || '')}</div>
+          ${step.sub ? `<div class="lab-sub">${fmtText(step.sub)}</div>` : ''}
+        </div>
+
+        <div class="lab-stage">
+          ${stageHtml}
+        </div>
+
+        ${feedbackHtml}
+      </div>
+
+      <div class="lab-bottom-bar">
+        <button class="sec-btn" id="p-prev" aria-label="Previous step" ${ui.pStep === 0 ? 'disabled' : ''}>←</button>
+        <button class="${ctaCls}" id="${ctaId}">${escHtml(ctaText)}</button>
+      </div>
+    `;
   }
 
   function computeCutoffSim(t) {
@@ -3131,6 +3630,10 @@
     if (ui.pIdx >= list.length) ui.pIdx = 0;
 
     const p = list[ui.pIdx];
+    if (p && p.lab) {
+      return renderInteractiveLab(p, list);
+    }
+
     const hasVisual = !!(p.visual && (p.visual.html || p.visual.svg));
     const maxStep = principleMaxStep(p);
     if (ui.pStep < 0 || ui.pStep > maxStep) ui.pStep = 0;
@@ -3302,13 +3805,19 @@
       `;
     }
 
+    const activeLabIdx = findPrincipleTarget();
+    const activeLabItem = list[activeLabIdx];
+    const pRightHtml = p.archived && activeLabItem && !activeLabItem.archived
+      ? `<button class="icon-btn" id="jump-active-principle-btn" style="padding:8px 10px;font-size:12.5px;border-color:var(--primary);color:var(--primary);">▶ ${escHtml(activeLabItem.shortLabel || 'Lab 1')}</button>`
+      : `<span style="font-size:13px;font-weight:700;color:${allDone ? 'var(--success)' : 'var(--muted)'};white-space:nowrap;">✓ ${doneTotal}/${list.length}</span>`;
+
     return `
       <div class="selector-bar">
         <button class="dropdown-btn" id="open-principle-picker" style="${allDone ? 'border-color:rgba(16,185,129,0.6);' : ''}">
-          <span class="dropdown-btn-label" style="${isDone ? 'color:var(--success);' : ''}">${isDone ? '✓ ' : ''}${p.num}/${list.length} • ${p.title}</span>
+          <span class="dropdown-btn-label" style="${isDone ? 'color:var(--success);' : ''}">${p.archived ? '📦 ' : ''}${isDone ? '✓ ' : ''}${p.num} • ${p.title}</span>
           <span class="dropdown-caret">▾</span>
         </button>
-        <span style="font-size:13px;font-weight:700;color:${allDone ? 'var(--success)' : 'var(--muted)'};white-space:nowrap;">✓ ${doneTotal}/${list.length}</span>
+        ${pRightHtml}
       </div>
 
       <div class="card-dots">${pDotsHtml}</div>
@@ -3772,6 +4281,16 @@
         ui.picker = null;
         renderApp();
       });
+    });
+
+    document.getElementById('toggle-archived-principles')?.addEventListener('click', () => {
+      ui.showArchivedPrinciples = !ui.showArchivedPrinciples;
+      renderApp();
+      if (ui.showArchivedPrinciples) {
+        requestAnimationFrame(() => {
+          document.getElementById('toggle-archived-principles')?.scrollIntoView({ block: 'start' });
+        });
+      }
     });
 
     document.querySelectorAll('[data-pick-principle]').forEach(btn => {
@@ -4324,6 +4843,117 @@
         });
       }
 
+      document.getElementById('jump-active-principle-btn')?.addEventListener('click', () => {
+        ui.pIdx = findPrincipleTarget();
+        ui.pStep = 0;
+        renderApp();
+        scrollPrincipleTop();
+      });
+
+      // Interactive Lab controls
+      const curList = DATA.principles || [];
+      const curP = curList[ui.pIdx];
+      if (curP && curP.lab && Array.isArray(curP.lab.steps)) {
+        const curStepObj = curP.lab.steps[ui.pStep];
+        const key = `${curP.id}:${ui.pStep}`;
+        const preserveScrollAndRender = () => {
+          const box = document.getElementById('principle-card-box');
+          const stTop = box ? box.scrollTop : 0;
+          renderApp();
+          requestAnimationFrame(() => {
+            const b2 = document.getElementById('principle-card-box');
+            if (b2) b2.scrollTop = stTop;
+          });
+        };
+
+        document.querySelectorAll('[data-lab-mode]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const st = getLabStepState(curP.id, ui.pStep, { modeIdx: 0, phaseIdx: 0 });
+            st.modeIdx = Number(btn.dataset.labMode);
+            st.phaseIdx = 0;
+            preserveScrollAndRender();
+          });
+        });
+
+        document.querySelectorAll('[data-lab-stepper]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!curStepObj || !curStepObj.stepper) return;
+            const delta = Number(btn.dataset.labStepper);
+            const st = getLabStepState(curP.id, ui.pStep, { stepValIdx: curStepObj.stepper.defaultIdx || 0, toggles: {}, lastMsg: '', lastTone: '' });
+            const nextIdx = Math.max(0, Math.min(curStepObj.stepper.values.length - 1, st.stepValIdx + delta));
+            if (nextIdx !== st.stepValIdx) {
+              st.stepValIdx = nextIdx;
+              st.lastMsg = curStepObj.stepper.changeMsg || '';
+              st.lastTone = '';
+              preserveScrollAndRender();
+            }
+          });
+        });
+
+        document.querySelectorAll('[data-lab-toggle]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!curStepObj) return;
+            const tid = btn.dataset.labToggle;
+            const tg = (curStepObj.toggles || []).find(x => x.id === tid);
+            const defIdx = (curStepObj.stepper && typeof curStepObj.stepper.defaultIdx === 'number') ? curStepObj.stepper.defaultIdx : 0;
+            const st = getLabStepState(curP.id, ui.pStep, { stepValIdx: defIdx, toggles: {}, lastMsg: '', lastTone: '' });
+            st.toggles[tid] = !st.toggles[tid];
+            if (st.toggles[tid] && tg) {
+              st.lastMsg = tg.trap ? (tg.trapMsg || '') : (tg.onMsg || '');
+              st.lastTone = tg.trap ? 'warn' : '';
+            } else {
+              st.lastMsg = '';
+              st.lastTone = '';
+            }
+            preserveScrollAndRender();
+          });
+        });
+
+        document.getElementById('lab-shard-step-btn')?.addEventListener('click', () => {
+          if (!curStepObj || !curStepObj.modes) return;
+          const st = getLabStepState(curP.id, ui.pStep, { modeIdx: 0, phaseIdx: 0 });
+          const mode = curStepObj.modes[st.modeIdx];
+          if (mode && Array.isArray(mode.animPhases) && mode.animPhases.length) {
+            st.phaseIdx = (st.phaseIdx + 1) % mode.animPhases.length;
+            preserveScrollAndRender();
+          }
+        });
+
+        document.querySelectorAll('[data-lab-check-opt]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const st = getLabStepState(curP.id, ui.pStep, { roundIdx: 0, picks: {} });
+            st.picks[st.roundIdx] = Number(btn.dataset.labCheckOpt);
+            preserveScrollAndRender();
+          });
+        });
+
+        document.querySelectorAll('[data-lab-check-round]').forEach(dot => {
+          dot.addEventListener('click', () => {
+            const st = getLabStepState(curP.id, ui.pStep, { roundIdx: 0, picks: {} });
+            st.roundIdx = Number(dot.dataset.labCheckRound);
+            preserveScrollAndRender();
+          });
+        });
+
+        document.getElementById('lab-check-next-round')?.addEventListener('click', () => {
+          if (!curStepObj || !curStepObj.rounds) return;
+          const st = getLabStepState(curP.id, ui.pStep, { roundIdx: 0, picks: {} });
+          if (st.roundIdx < curStepObj.rounds.length - 1) {
+            st.roundIdx++;
+            preserveScrollAndRender();
+          }
+        });
+
+        document.getElementById('lab-replay-btn')?.addEventListener('click', () => {
+          Object.keys(ui.labState || {}).forEach(k => {
+            if (k.startsWith(`${curP.id}:`)) delete ui.labState[k];
+          });
+          ui.pStep = 0;
+          renderApp();
+          scrollPrincipleTop();
+        });
+      }
+
       document.getElementById('p-next-step')?.addEventListener('click', () => {
         const list = DATA.principles || [];
         const maxStep = principleMaxStep(list[ui.pIdx]);
@@ -4336,6 +4966,15 @@
 
       document.getElementById('p-prev')?.addEventListener('click', () => {
         const list = DATA.principles || [];
+        const cur = list[ui.pIdx];
+        if (cur && cur.lab) {
+          if (ui.pStep > 0) {
+            ui.pStep--;
+            renderApp();
+            scrollPrincipleTop();
+          }
+          return;
+        }
         if (ui.pView !== 'full' && ui.pStep > 0) {
           ui.pStep--;
           renderApp();
@@ -4369,7 +5008,13 @@
         } else {
           saveProgress(false);
         }
-        if (ui.pIdx < list.length - 1) {
+        if (cur.lab) {
+          const nextActive = list.findIndex((item, idx) => idx > ui.pIdx && !item.archived);
+          if (nextActive !== -1) {
+            ui.pIdx = nextActive;
+            ui.pStep = 0;
+          }
+        } else if (ui.pIdx < list.length - 1) {
           ui.pIdx++;
           ui.pStep = 0;
         }
@@ -4513,7 +5158,22 @@
         else if (dx > 0 && ui.qIdx > 0) { ui.qIdx--; ui.secLeft = 120; startQuizTimerIfNeeded(); renderApp(); }
       } else if (ui.tab === 'principles') {
         const list = DATA.principles || [];
-        const maxStep = principleMaxStep(list[ui.pIdx]);
+        const cur = list[ui.pIdx];
+        const maxStep = principleMaxStep(cur);
+        if (cur && cur.lab) {
+          if (dx < 0 && ui.pStep < maxStep) {
+            ui.pStep++;
+            renderApp();
+            const box = document.getElementById('principle-card-box');
+            if (box) box.scrollTop = 0;
+          } else if (dx > 0 && ui.pStep > 0) {
+            ui.pStep--;
+            renderApp();
+            const box = document.getElementById('principle-card-box');
+            if (box) box.scrollTop = 0;
+          }
+          return;
+        }
         if (dx < 0) {
           if (ui.pView !== 'full' && ui.pStep < maxStep) {
             ui.pStep++;
