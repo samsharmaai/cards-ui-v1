@@ -3376,9 +3376,12 @@
       const phases = cur.animPhases || null;
       const activePhase = phases ? (phases[st.phaseIdx] || phases[0]) : null;
       const limit = cur.limit || 80;
-      const usedPerNode = activePhase ? activePhase.used : cur.used;
+      const usedPerNode = activePhase && typeof activePhase.used === 'number' ? activePhase.used : cur.used;
       const tempAdd = activePhase ? (activePhase.temp || 0) : 0;
-      const isSafe = (usedPerNode + tempAdd) <= limit;
+      const hasPerNode = !!(activePhase && Array.isArray(activePhase.nodeVals));
+      const isSafe = (activePhase && typeof activePhase.safe === 'boolean')
+        ? activePhase.safe
+        : (typeof cur.safe === 'boolean' ? cur.safe : ((usedPerNode + tempAdd) <= limit));
       stepSolved = isSafe;
 
       const modeBtns = modes.map((m, i) => `
@@ -3386,21 +3389,31 @@
       `).join('');
 
       const nodesHtml = (cur.nodes || []).map((nodeName, nIdx) => {
-        const basePct = Math.min(100, Math.round((usedPerNode / Math.max(limit, usedPerNode + tempAdd)) * 100));
-        const tempPct = tempAdd > 0 ? Math.min(100 - basePct, Math.round((tempAdd / Math.max(limit, usedPerNode + tempAdd)) * 100)) : 0;
-        const barColor = isSafe ? 'var(--success)' : 'var(--danger)';
-        const isPulsing = activePhase && activePhase.pulse;
+        const nv = hasPerNode ? (activePhase.nodeVals[nIdx] || {}) : null;
+        const u = nv && typeof nv.used === 'number' ? nv.used : usedPerNode;
+        const t = nv && typeof nv.temp === 'number' ? nv.temp : tempAdd;
+        const lim = nv && typeof nv.limit === 'number' ? nv.limit : limit;
+        const nodeTone = nv && nv.tone ? nv.tone : (((u + t) <= lim) ? 'ok' : 'bad');
+        const basePct = Math.min(100, Math.round((u / Math.max(lim, u + t, 1)) * 100));
+        const tempPct = t > 0 ? Math.min(100 - basePct, Math.round((t / Math.max(lim, u + t, 1)) * 100)) : 0;
+        const barColor = nodeTone === 'warn' ? 'var(--warn)' : (nodeTone === 'ok' ? 'var(--success)' : 'var(--danger)');
+        const cardCls = nodeTone === 'warn' ? 'warn' : (nodeTone === 'ok' ? 'safe' : 'crash');
+        const isPulsing = nv && nv.pulse !== undefined ? !!nv.pulse : !!(activePhase && activePhase.pulse);
+        const valText = (nv && nv.valText) ? nv.valText : `${u + t}/${lim} ${step.unit || ''}`;
+        const subText = (nv && nv.sub !== undefined)
+          ? nv.sub
+          : `${cur.nodeSub || ''}${cur.nodes.length > 1 && cur.shardTag ? ` • ${cur.shardTag} ${nIdx + 1}/${cur.nodes.length}` : ''}`;
         return `
-          <div class="lab-chip-card ${isSafe ? 'safe' : 'crash'} ${isPulsing ? 'pulse' : ''}">
+          <div class="lab-chip-card ${cardCls} ${isPulsing ? 'pulse' : ''}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <span style="font-size:13px;font-weight:800;">${escHtml(nodeName)}</span>
-              <span style="font-size:12px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums;">${usedPerNode + tempAdd}/${limit} ${escHtml(step.unit || '')}</span>
+              <span style="font-size:12px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums;">${escHtml(valText)}</span>
             </div>
             <div class="lab-mini-track">
               <div class="lab-mini-fill" style="width:${basePct}%;background:${barColor};"></div>
               ${tempPct > 0 ? `<div class="lab-mini-fill" style="width:${tempPct}%;background:var(--primary);"></div>` : ''}
             </div>
-            <div style="font-size:11.5px;color:var(--muted);">${escHtml(cur.nodeSub || '')}${cur.nodes.length > 1 && cur.shardTag ? ` • ${escHtml(cur.shardTag)} ${nIdx + 1}/${cur.nodes.length}` : ''}</div>
+            <div style="font-size:11.5px;color:var(--muted);">${escHtml(subText)}</div>
           </div>
         `;
       }).join('');
@@ -3419,8 +3432,9 @@
         ${animBtnHtml}
       `;
       const noteText = (activePhase && activePhase.note) ? activePhase.note : cur.note;
+      const fbTone = (activePhase && activePhase.tone) ? activePhase.tone : (cur.tone || (isSafe ? 'ok' : 'bad'));
       if (noteText) {
-        feedbackHtml = `<div class="lab-feedback ${isSafe ? 'ok' : 'bad'}">${fmtText(noteText)}</div>`;
+        feedbackHtml = `<div class="lab-feedback ${fbTone}">${fmtText(noteText)}</div>`;
       }
     } else if (step.type === 'gaugeLab') {
       const st = getLabStepState(p.id, ui.pStep, { toggles: {}, lastMsg: '', lastTone: '' });
@@ -3733,6 +3747,29 @@
       `;
     }
 
+    let termsHtml = '';
+    if (Array.isArray(step.terms) && step.terms.length) {
+      const tSt = getLabStepState(p.id, `${ui.pStep}:terms`, { openIdx: -1 });
+      const openItem = (tSt.openIdx >= 0 && tSt.openIdx < step.terms.length) ? step.terms[tSt.openIdx] : null;
+      const chips = step.terms.map((item, idx) => `
+        <button class="lab-term-chip ${idx === tSt.openIdx ? 'open' : ''}" data-lab-term-idx="${idx}">
+          <span>💡</span><span>${escHtml(item.term)}</span>
+        </button>
+      `).join('');
+      termsHtml = `
+        <div class="lab-terms-wrap">
+          <div class="lab-terms-label">TAP ANY TERM FOR PLAIN ENGLISH</div>
+          <div class="lab-term-row">${chips}</div>
+          ${openItem ? `
+            <div class="lab-term-card">
+              <div style="font-size:13px;font-weight:800;color:var(--primary);margin-bottom:3px;">${escHtml(openItem.term)}</div>
+              <div style="font-size:13px;line-height:1.48;color:var(--text);">${fmtText(openItem.plain)}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
     const isLastStep = ui.pStep >= steps.length - 1;
     const ctaText = isLastStep
       ? (isDone ? (hasNextActiveLab ? '✓ Mastered • Next Lab →' : '✓ Lab Mastered') : '✓ Mark Lab Mastered')
@@ -3763,6 +3800,7 @@
         </div>
 
         ${feedbackHtml}
+        ${termsHtml}
       </div>
 
       <div class="lab-bottom-bar">
@@ -5127,6 +5165,21 @@
             st.stepIdx = Math.min(maxI, bestIdx + 4);
           }
           preserveScrollAndRender();
+        });
+
+        document.querySelectorAll('[data-lab-term-idx]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.labTermIdx);
+            const tSt = getLabStepState(curP.id, `${ui.pStep}:terms`, { openIdx: -1 });
+            const opening = tSt.openIdx !== idx;
+            tSt.openIdx = opening ? idx : -1;
+            preserveScrollAndRender();
+            if (opening) {
+              requestAnimationFrame(() => {
+                document.querySelector('.lab-term-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              });
+            }
+          });
         });
 
         document.getElementById('lab-replay-btn')?.addEventListener('click', () => {
