@@ -800,38 +800,74 @@
     return false;
   }
 
-  function extractCardTerms(card) {
-    if (!card) return [];
+  const TERM_STOP_PHRASES = new Set([
+    'what it is', 'how it works', 'why it matters', 'the catch', 'the problem',
+    'the core problem', 'the analogy', 'the fix', 'the real fix', 'the magic',
+    'the trade-off', 'the tradeoff', 'the result', 'the handoff', 'the diagnosis',
+    'key reality', 'its superpower', 'its ceiling', 'why mixed', 'the right way',
+    'bonus', 'without prefetching', 'with prefetching', 'serving', 'training',
+    'fix', 'result', 'step 1', 'step 2', 'step 3', 'way 1', 'way 2', 'way 3',
+    'pattern 1', 'pattern 2', 'pattern 3'
+  ]);
+
+  const TERM_STOP_ACRONYMS = new Set([
+    'IS', 'IN', 'ON', 'AT', 'BY', 'AS', 'AN', 'OR', 'IT', 'IF', 'SO', 'DO',
+    'UP', 'NO', 'TO', 'OF', 'VS', 'OK', 'MB', 'GB', 'TB', 'KB', 'MS', 'HR',
+    'THE', 'AND', 'FOR', 'NOT', 'YOU', 'ALL', 'ANY', 'ONE', 'TWO', 'NEW',
+    'NOW', 'OUT', 'USE', 'CAN', 'ARE', 'BUT', 'HOW', 'WHY', 'WHO', 'WHEN',
+    'WITH', 'ONLY', 'NEVER', 'ALWAYS', 'FIRST', 'LAST', 'SAME', 'MOST',
+    'JUST', 'MORE', 'LESS', 'EACH', 'BOTH', 'INTO', 'OVER', 'FROM', 'THAT',
+    'THIS', 'YOUR', 'THEM', 'THEY', 'HERE', 'ALSO', 'EVEN', 'LIKE', 'VERY',
+    'MUST', 'WILL', 'NEED', 'FAST', 'ZERO', 'HUGE', 'TINY', 'REAL', 'LIVE',
+    'FREE', 'AUTO', 'BEST', 'FULL', 'HALF', 'HIGH', 'LOW', 'BIG', 'OLD',
+    'WORSE', 'WINS', 'TRAP', 'COST', 'TIME', 'DATA', 'CODE', 'STEP', 'CARD',
+    'BRAIN', 'DATASET', 'AFTER', 'BEFORE', 'WHILE', 'WHERE', 'WHICH', 'RIGHT',
+    'WRONG', 'ALREADY', 'EXACT', 'EXACTLY', 'EVERY', 'SINGLE', 'SIMPLE',
+    'SUPER', 'CHEAP', 'QUICK', 'SMALL', 'LARGE', 'HEAVY', 'LIGHT', 'CLEAN',
+    'SAFE', 'OPEN', 'NEXT', 'BACK', 'DOWN', 'STOP', 'WAIT', 'SAVE', 'LOAD',
+    'READ', 'MAKE', 'KEEP', 'SKIP', 'HOLD', 'SPLIT', 'PACK', 'FEED', 'PULL',
+    'PUSH', 'ERROR', 'NONE', 'TRUE', 'FALSE'
+  ]);
+
+  function getCurrentQueueSource() {
+    if (ui.tab === 'cards') {
+      const decks = getAllDecks();
+      const deck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
+      const cards = getActiveCards();
+      const card = cards[ui.cardIdx] || null;
+      return { card, deck };
+    }
+    if (ui.tab === 'principles') {
+      const list = (DATA && Array.isArray(DATA.principles)) ? DATA.principles : [];
+      const p = list[ui.pIdx] || null;
+      const st = (p && p.lab && Array.isArray(p.lab.steps)) ? (p.lab.steps[ui.pStep] || null) : null;
+      const label = p ? (p.shortLabel || (p.lab ? ('Lab ' + p.num) : ('Module ' + p.num))) : '';
+      return {
+        card: p ? {
+          id: p.id + ':s' + ui.pStep,
+          q: (st && st.title) || p.title || '',
+          tip: (st && st.sub) || ''
+        } : null,
+        deck: p ? {
+          id: p.id,
+          days: label
+        } : null
+      };
+    }
+    return { card: null, deck: null };
+  }
+
+  function createTermCollector() {
     const seen = new Set();
     const out = [];
-    const stopPhrases = new Set([
-      'what it is', 'how it works', 'why it matters', 'the catch', 'the problem',
-      'the core problem', 'the analogy', 'the fix', 'the real fix', 'the magic',
-      'the trade-off', 'the tradeoff', 'the result', 'the handoff', 'the diagnosis',
-      'key reality', 'its superpower', 'its ceiling', 'why mixed', 'the right way',
-      'bonus', 'without prefetching', 'with prefetching', 'serving', 'training',
-      'fix', 'result', 'step 1', 'step 2', 'step 3', 'way 1', 'way 2', 'way 3',
-      'pattern 1', 'pattern 2', 'pattern 3'
-    ]);
-    const stopAcronyms = new Set([
-      'IS', 'IN', 'ON', 'AT', 'BY', 'AS', 'AN', 'OR', 'IT', 'IF', 'SO', 'DO',
-      'UP', 'NO', 'TO', 'OF', 'VS', 'OK', 'MB', 'GB', 'TB', 'KB', 'MS', 'HR',
-      'THE', 'AND', 'FOR', 'NOT', 'YOU', 'ALL', 'ANY', 'ONE', 'TWO', 'NEW',
-      'NOW', 'OUT', 'USE', 'CAN', 'ARE', 'BUT', 'HOW', 'WHY', 'WHO', 'WHEN',
-      'WITH', 'ONLY', 'NEVER', 'ALWAYS', 'FIRST', 'LAST', 'SAME', 'MOST',
-      'JUST', 'MORE', 'LESS', 'EACH', 'BOTH', 'INTO', 'OVER', 'FROM', 'THAT',
-      'THIS', 'YOUR', 'THEM', 'THEY', 'HERE', 'ALSO', 'EVEN', 'LIKE', 'VERY',
-      'MUST', 'WILL', 'NEED', 'FAST', 'ZERO', 'HUGE', 'TINY', 'REAL', 'LIVE',
-      'FREE', 'AUTO', 'BEST', 'FULL', 'HALF', 'HIGH', 'LOW', 'BIG', 'OLD',
-      'WORSE', 'WINS', 'TRAP', 'COST', 'TIME', 'DATA', 'CODE', 'STEP', 'CARD',
-      'BRAIN', 'DATASET', 'AFTER', 'BEFORE', 'WHILE', 'WHERE', 'WHICH', 'RIGHT',
-      'WRONG', 'ALREADY', 'EXACT', 'EXACTLY', 'EVERY', 'SINGLE', 'SIMPLE',
-      'SUPER', 'CHEAP', 'QUICK', 'SMALL', 'LARGE', 'HEAVY', 'LIGHT', 'CLEAN',
-      'SAFE', 'OPEN', 'NEXT', 'BACK', 'DOWN', 'STOP', 'WAIT', 'SAVE', 'LOAD',
-      'READ', 'MAKE', 'KEEP', 'SKIP', 'HOLD', 'SPLIT', 'PACK', 'FEED', 'PULL',
-      'PUSH', 'ERROR', 'NONE', 'TRUE', 'FALSE'
-    ]);
-
+    const pushExact = raw => {
+      const s = String(raw || '').replace(/\s+/g, ' ').replace(/^["'`]+|["'`]+$/g, '').trim();
+      if (s.length < 2 || s.length > 48) return;
+      const lower = s.toLowerCase();
+      if (seen.has(lower)) return;
+      seen.add(lower);
+      out.push(s);
+    };
     const pushCandidate = raw => {
       let s = String(raw || '')
         .replace(/^(\d+\.\s*|step\s+\d+\s*[—\-:]\s*|way\s+\d+\s*[—\-:]\s*)/i, '')
@@ -844,7 +880,7 @@
       if (s.includes(' vs. ') || s.includes(' vs ')) return;
       if (s.length < 2 || s.length > 34) return;
       const lower = s.toLowerCase();
-      if (stopPhrases.has(lower)) return;
+      if (TERM_STOP_PHRASES.has(lower)) return;
       if (/analogy$/i.test(s)) return;
       if (/^(what|why|how|when|where|step|way|pattern|problem)\b/i.test(s)) return;
       if (/^\d/.test(s)) return;
@@ -852,23 +888,181 @@
       seen.add(lower);
       out.push(s);
     };
+    const collectFromText = (boldSource, acronymSource) => {
+      const boldRe = /\*\*([^*\n]+)\*\*/g;
+      let m;
+      while ((m = boldRe.exec(boldSource || '')) !== null) {
+        pushCandidate(m[1]);
+      }
+      const tokenRe = /\b([A-Z]{2,}[0-9A-Z\-]*|[A-Z]{1,2}[a-z]+[A-Z][A-Za-z0-9]*)\b/g;
+      while ((m = tokenRe.exec(acronymSource || '')) !== null) {
+        const tok = m[1];
+        if (tok.length >= 2 && tok.length <= 16 && !TERM_STOP_ACRONYMS.has(tok.toUpperCase())) {
+          pushCandidate(tok);
+        }
+      }
+    };
+    return { out, pushExact, pushCandidate, collectFromText };
+  }
 
+  function extractCardTerms(card) {
+    if (!card) return [];
+    const col = createTermCollector();
     const fullText = `${card.q || ''}\n${card.a || ''}\n${card.tip || ''}`;
-    const boldRe = /\*\*([^*\n]+)\*\*/g;
-    let m;
-    while ((m = boldRe.exec(card.a || '')) !== null) {
-      pushCandidate(m[1]);
-    }
+    col.collectFromText(card.a || '', fullText);
+    return col.out.slice(0, 10);
+  }
 
-    const tokenRe = /\b([A-Z]{2,}[0-9A-Z\-]*|[A-Z]{1,2}[a-z]+[A-Z][A-Za-z0-9]*)\b/g;
-    while ((m = tokenRe.exec(fullText)) !== null) {
-      const tok = m[1];
-      if (tok.length >= 2 && tok.length <= 16 && !stopAcronyms.has(tok.toUpperCase())) {
-        pushCandidate(tok);
+  function extractPrincipleStepTerms(p, stepIdx) {
+    if (!p) return [];
+    const col = createTermCollector();
+    const chunks = [];
+    const addText = v => {
+      if (typeof v === 'string' && v.trim()) chunks.push(v);
+    };
+
+    if (p.lab && Array.isArray(p.lab.steps) && p.lab.steps.length) {
+      const idx = (typeof stepIdx === 'number' && stepIdx >= 0 && stepIdx < p.lab.steps.length) ? stepIdx : 0;
+      const step = p.lab.steps[idx];
+      if (step) {
+        if (Array.isArray(step.terms)) {
+          step.terms.forEach(item => {
+            if (item && item.term) col.pushExact(item.term);
+          });
+        }
+        addText(step.title);
+        addText(step.sub);
+        addText(step.context);
+        addText(step.prompt);
+        addText(step.note);
+        addText(step.idleNote);
+        addText(step.solvedNote);
+        addText(step.fixedNote);
+        addText(step.divergeNote);
+        addText(step.sweetNote);
+        addText(step.earlyNote);
+        (step.rules || []).forEach(addText);
+        (step.modes || []).forEach(m => {
+          if (!m) return;
+          addText(m.label);
+          addText(m.leftTitle);
+          addText(m.leftDesc);
+          addText(m.rightTitle);
+          addText(m.note);
+          (m.rightBlocks || []).forEach(b => addText(b && b.label));
+          (m.animPhases || []).forEach(ph => addText(ph && ph.note));
+        });
+        (step.toggles || []).forEach(tg => {
+          if (!tg) return;
+          addText(tg.label);
+          addText(tg.sub);
+          addText(tg.onMsg);
+          addText(tg.trapMsg);
+        });
+        (step.scenarios || []).forEach(sc => {
+          if (!sc) return;
+          addText(sc.label);
+          addText(sc.note);
+        });
+        (step.tiles || []).forEach(t => {
+          if (!t) return;
+          addText(t.name);
+          addText(t.sub);
+        });
+        (step.rounds || []).forEach(rd => {
+          if (!rd) return;
+          addText(rd.prompt);
+          addText(rd.exp);
+        });
+        (step.items || []).forEach(it => {
+          if (!it) return;
+          addText(it.label);
+          addText(it.note);
+        });
+        (step.frames || []).forEach(fr => {
+          if (!fr) return;
+          addText(fr.caption);
+          addText(fr.metric);
+          (fr.nodes || []).forEach(n => {
+            if (!n) return;
+            addText(n.title || n.label);
+            addText(n.sub || n.desc);
+          });
+          (fr.blocks || fr.tiles || []).forEach(b => {
+            if (!b) return;
+            addText(b.title || b.label);
+            addText(b.sub || b.desc);
+          });
+        });
+        (step.terms || []).forEach(it => addText(it && it.plain));
+      }
+    } else {
+      addText(p.title);
+      addText(p.subtitle);
+      addText(p.summary);
+      addText(p.guideScope);
+      const hasVisual = !!(p.visual && (p.visual.html || p.visual.svg));
+      if (ui.pView === 'full') {
+        addText(p.visual && p.visual.title);
+        addText(p.visual && p.visual.note);
+        addText(p.groundTruth || p.intuition);
+        addText(p.razor);
+        (p.pillars || []).forEach(pil => { addText(pil && pil.label); addText(pil && pil.desc); });
+        (p.traps || []).forEach(addText);
+      } else {
+        const sIdx = typeof stepIdx === 'number' ? stepIdx : 0;
+        const blockIdx = hasVisual ? sIdx : sIdx + 1;
+        if (blockIdx === 0) {
+          addText(p.visual && p.visual.title);
+          addText(p.visual && p.visual.note);
+        } else if (blockIdx === 1) {
+          addText(p.groundTruth || p.intuition);
+        } else if (blockIdx === 2) {
+          addText(p.razor || p.groundTruth || p.intuition);
+        } else if (blockIdx === 3) {
+          (p.pillars || []).forEach(pil => { addText(pil && pil.label); addText(pil && pil.desc); });
+        } else {
+          (p.traps || []).forEach(addText);
+        }
       }
     }
 
-    return out.slice(0, 10);
+    const joined = chunks.join('\n');
+    col.collectFromText(joined, joined);
+    return col.out.slice(0, 10);
+  }
+
+  function queueSelectedText(rawTerm) {
+    const term = String(rawTerm || '').trim();
+    if (!term) return false;
+    const src = getCurrentQueueSource();
+    const added = addQueuedTerm(term, src.card, src.deck);
+    ui.selectedText = '';
+    try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+    if (ui.tab === 'principles') {
+      const box = document.getElementById('principle-card-box');
+      const stTop = box ? box.scrollTop : 0;
+      renderApp();
+      requestAnimationFrame(() => {
+        const b2 = document.getElementById('principle-card-box');
+        if (b2) b2.scrollTop = stTop;
+      });
+    } else {
+      renderApp();
+    }
+    return added;
+  }
+
+  function renderSelQueueBarHtml() {
+    if (!ui.selectedText) return '';
+    const selPreview = ui.selectedText.slice(0, 34) + (ui.selectedText.length > 34 ? '…' : '');
+    const already = isTermQueued(ui.selectedText);
+    return `
+      <div class="sel-queue-bar" id="sel-queue-bar">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Highlight: "${escHtml(selPreview)}"</span>
+        <button type="button" id="queue-selected-btn">${already ? '✓ Queued' : '+ Queue'}</button>
+      </div>
+    `;
   }
 
   function resolveQueueAnchorDeck() {
@@ -2423,14 +2617,25 @@
 
   function renderQueueDrawer() {
     if (!ui.showQueueDrawer) return '';
-    const cards = getActiveCards();
-    const curCard = cards[ui.cardIdx] || null;
+    const isPrinciples = ui.tab === 'principles';
     const queue = progress.termQueue || [];
     const anchorDeck = resolveQueueAnchorDeck();
     const nextNumMatch = anchorDeck && /^FP\s+(\d+)/.exec(anchorDeck.days || '');
     const nextLabel = nextNumMatch ? `FP ${Number(nextNumMatch[1]) + 1}` : 'next deck';
     const isCardTab = ui.queueTab !== 'queue';
-    const cardTerms = curCard ? extractCardTerms(curCard) : [];
+    let cardTerms = [];
+    if (isPrinciples) {
+      const pList = (DATA && Array.isArray(DATA.principles)) ? DATA.principles : [];
+      const curP = pList[ui.pIdx] || null;
+      cardTerms = curP ? extractPrincipleStepTerms(curP, ui.pStep) : [];
+    } else {
+      const cards = getActiveCards();
+      const curCard = cards[ui.cardIdx] || null;
+      cardTerms = curCard ? extractCardTerms(curCard) : [];
+    }
+    const scopeTabLabel = isPrinciples ? '🔍 This Step' : '🔍 This Card';
+    const scopeHeading = isPrinciples ? 'TAP KEY TERMS FROM THIS STEP' : 'TAP KEY TERMS FROM THIS CARD';
+    const scopeName = isPrinciples ? 'This Step' : 'This Card';
 
     const statusHtml = ui.queueStatus
       ? `<div class="ai-status-banner ${ui.queueStatusKind}">${escHtml(ui.queueStatus)}</div>`
@@ -2449,7 +2654,7 @@
 
       bodyHtml = `
         <div style="display:flex;flex-direction:column;gap:8px;">
-          <div class="drawer-section-label">TAP KEY TERMS FROM THIS CARD</div>
+          <div class="drawer-section-label">${scopeHeading}</div>
           ${chipsHtml}
         </div>
 
@@ -2464,7 +2669,7 @@
           </button>
         ` : `
           <div style="font-size:12.5px;color:var(--muted);line-height:1.45;">
-            Tip: You can also highlight any phrase directly on a card to queue it. Collect as many terms as you like across decks, then copy your queue to generate your next checkpoint decks.
+            Tip: You can also highlight any phrase directly on a card or lab step to queue it. Collect as many terms as you like across decks and labs, then copy your queue to generate your next checkpoint decks.
           </div>
         `}
       `;
@@ -2482,7 +2687,7 @@
             `).join('')}
           </div>`
         : `<div class="day-log-row" style="text-align:center;color:var(--muted);font-size:14px;padding:18px 12px;">
-            Your queue is empty. Tap terms in <strong>This Card</strong> or highlight any word on a card to queue concepts for your next checkpoint deck.
+            Your queue is empty. Tap terms in <strong>${scopeName}</strong> or highlight any phrase on a card or lab step to queue concepts for your next checkpoint deck.
           </div>`;
 
       const deckPlanNote = queue.length > 5
@@ -2514,7 +2719,7 @@
           </div>
 
           <div class="drawer-seg" role="tablist">
-            <button class="drawer-seg-btn ${isCardTab ? 'active' : ''}" data-queue-tab="card">🔍 This Card</button>
+            <button class="drawer-seg-btn ${isCardTab ? 'active' : ''}" data-queue-tab="card">${scopeTabLabel}</button>
             <button class="drawer-seg-btn ${!isCardTab ? 'active' : ''}" data-queue-tab="queue">✨ Queue (${queue.length})</button>
           </div>
 
@@ -2695,13 +2900,7 @@
       ? `<button class="success-btn" id="card-got-it">${isCardDone ? '✓ Done • Next →' : '✓ Got It • Next'}</button>`
       : `<button class="primary-btn" id="card-flip">Reveal Answer</button>`;
 
-    const selPreview = ui.selectedText ? ui.selectedText.slice(0, 34) + (ui.selectedText.length > 34 ? '…' : '') : '';
-    const selBarHtml = ui.selectedText ? `
-      <div class="sel-queue-bar" id="sel-queue-bar">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Highlight: "${escHtml(selPreview)}"</span>
-        <button id="queue-selected-btn">+ Queue</button>
-      </div>
-    ` : '';
+    const selBarHtml = renderSelQueueBarHtml();
 
     return `
       ${selectorBarHtml}
@@ -3180,16 +3379,17 @@
 
     const step = steps[ui.pStep];
     const isDone = !!progress.donePrinciples[p.id];
+    const queueCount = (progress.termQueue || []).length;
     const activeLabs = list.filter(item => !item.archived);
     const activeLabPos = activeLabs.findIndex(item => item.id === p.id);
     const hasNextActiveLab = activeLabPos !== -1 && activeLabPos < activeLabs.length - 1;
     const selectorTitle = `${isDone ? '✓ ' : ''}🧪 ${p.shortLabel || `Lab ${p.num}`}: ${p.title}`;
 
     const stepDotsHtml = steps.map((_, idx) => {
-      let cls = 'cdot';
+      let cls = 'lab-prog-seg';
       if (idx < ui.pStep) cls += ' done';
       if (idx === ui.pStep) cls += ' current';
-      return `<div class="${cls}" data-pstep="${idx}"></div>`;
+      return `<button type="button" class="${cls}" data-pstep="${idx}" aria-label="Step ${idx + 1} of ${steps.length}"><span class="lab-prog-fill"></span></button>`;
     }).join('');
 
     let stageHtml = '';
@@ -3199,42 +3399,51 @@
     if (step.type === 'flowCompare') {
       const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0 });
       const modes = step.modes || [];
-      const cur = modes[st.modeIdx] || modes[0];
+      const cur = modes[st.modeIdx] || modes[0] || {};
       const modeBtns = modes.map((m, i) => `
-        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+        <button type="button" class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
       `).join('');
       const rightBlocks = (cur.rightBlocks || []).map(b => `
-        <div class="lab-tray-pill" style="background:${b.color};">
-          <span>${escHtml(b.label)}</span>
-          ${b.meta ? `<span style="opacity:0.85;">${escHtml(b.meta)}</span>` : ''}
+        <div class="lab-tray-pill" style="--pill-c:${escHtml(b.color || 'var(--primary)')};">
+          <span class="lab-tray-dot" aria-hidden="true"></span>
+          <span class="lab-tray-label">${escHtml(b.label)}</span>
+          ${b.meta ? `<span class="lab-tray-meta">${escHtml(b.meta)}</span>` : ''}
         </div>
       `).join('');
+      const rightTone = cur.rightTone || 'ok';
       stageHtml = `
         <div class="lab-mode-seg">${modeBtns}</div>
-        <div class="lab-flow-row">
-          <div class="lab-flow-node accent">
-            <div style="font-size:11px;font-weight:800;color:var(--primary);text-transform:uppercase;letter-spacing:0.05em;">${escHtml(cur.leftKicker || '')}</div>
-            <div style="font-size:15px;font-weight:800;">${escHtml(cur.leftTitle || '')}</div>
-            <div style="font-size:12.5px;color:var(--muted);line-height:1.4;">${fmtText(cur.leftDesc || '')}</div>
+        <div class="lab-flow-stack">
+          <div class="lab-flow-card accent">
+            <div class="lab-flow-head">
+              ${cur.leftKicker ? `<div class="lab-flow-kicker">${escHtml(cur.leftKicker)}</div>` : ''}
+              ${cur.leftTitle ? `<div class="lab-flow-title">${escHtml(cur.leftTitle)}</div>` : ''}
+            </div>
+            ${cur.leftDesc ? `<div class="lab-flow-desc">${fmtText(cur.leftDesc)}</div>` : ''}
           </div>
-          <div class="lab-flow-pipe">
-            <span class="lab-pipe-arrow">→</span>
-            <span style="font-size:10.5px;font-weight:700;color:var(--muted);text-align:center;max-width:56px;line-height:1.2;">${escHtml(cur.pipeLabel || '')}</span>
+          <div class="lab-flow-connector ${escHtml(rightTone)}">
+            <svg class="lab-flow-svg" viewBox="0 0 24 38" width="24" height="38" aria-hidden="true">
+              <line class="lab-flow-line" x1="12" y1="2" x2="12" y2="28"/>
+              <path class="lab-flow-head-path" d="M6 23 L12 31 L18 23"/>
+            </svg>
+            ${cur.pipeLabel ? `<span class="lab-flow-pipe-badge">${escHtml(cur.pipeLabel)}</span>` : ''}
           </div>
-          <div class="lab-flow-node ${cur.rightTone || 'ok'}">
-            <div style="font-size:11px;font-weight:800;color:${cur.rightTone === 'warn' ? 'var(--danger)' : 'var(--success)'};text-transform:uppercase;letter-spacing:0.05em;">${escHtml(cur.rightKicker || '')}</div>
-            <div style="font-size:15px;font-weight:800;">${escHtml(cur.rightTitle || '')}</div>
+          <div class="lab-flow-card ${escHtml(rightTone)}">
+            <div class="lab-flow-head">
+              ${cur.rightKicker ? `<div class="lab-flow-kicker">${escHtml(cur.rightKicker)}</div>` : ''}
+              ${cur.rightTitle ? `<div class="lab-flow-title">${escHtml(cur.rightTitle)}</div>` : ''}
+            </div>
             <div class="lab-tray-blocks">${rightBlocks}</div>
           </div>
         </div>
       `;
       if (cur.note) {
-        feedbackHtml = `<div class="lab-feedback ${cur.noteTone || ''}">${fmtText(cur.note)}</div>`;
+        feedbackHtml = `<div class="lab-feedback ${escHtml(cur.noteTone || '')}">${fmtText(cur.note)}</div>`;
       }
     } else if (step.type === 'stackCompare') {
       const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0 });
       const modes = step.modes || [];
-      const cur = modes[st.modeIdx] || modes[0];
+      const cur = modes[st.modeIdx] || modes[0] || {};
       const segs = cur.segments || [];
       const total = Math.round(segs.reduce((s, x) => s + (x.value || 0), 0) * 10) / 10;
       const limit = step.limit || 24;
@@ -3243,7 +3452,7 @@
       const limitPct = Math.min(92, Math.max(12, Math.round((limit / scaleMax) * 100)));
 
       const modeBtns = modes.map((m, i) => `
-        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+        <button type="button" class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
       `).join('');
 
       const barsHtml = segs.map(seg => {
@@ -3268,9 +3477,8 @@
           <span class="lab-status-pill ${isSafe ? 'ok' : 'bad'}">${escHtml(isSafe ? (cur.safeBadge || '✓ Fits') : (cur.crashBadge || '💥 Overflow'))}</span>
         </div>
         <div class="lab-stack-wrap">
-          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;">
-            <span class="lab-limit-tag">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
-          </div>
+          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;"></div>
+          <span class="lab-limit-tag ${isSafe ? 'safe' : ''}" style="left:clamp(38px, ${limitPct}%, calc(100% - 38px));">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
           <div class="lab-stack-track ${isSafe ? 'safe' : 'crash'}">${barsHtml}</div>
         </div>
         <div class="lab-legend">${legendHtml}</div>
@@ -3320,9 +3528,9 @@
             ${step.stepper.hint ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.stepper.hint)}</div>` : ''}
           </div>
           <div class="lab-stepper">
-            <button class="lab-step-btn" data-lab-stepper="-1" ${st.stepValIdx <= 0 ? 'disabled' : ''}>−</button>
+            <button type="button" class="lab-step-btn" data-lab-stepper="-1" ${st.stepValIdx <= 0 ? 'disabled' : ''}>−</button>
             <span class="lab-step-val">${curStepVal}</span>
-            <button class="lab-step-btn" data-lab-stepper="1" ${st.stepValIdx >= step.stepper.values.length - 1 ? 'disabled' : ''}>+</button>
+            <button type="button" class="lab-step-btn" data-lab-stepper="1" ${st.stepValIdx >= step.stepper.values.length - 1 ? 'disabled' : ''}>+</button>
           </div>
         </div>
       ` : '';
@@ -3331,7 +3539,7 @@
         const isOn = !!st.toggles[tg.id];
         const cls = isOn ? (tg.trap ? 'trap-on' : 'on') : '';
         return `
-          <button class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
+          <button type="button" class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
             <div style="min-width:0;">
               <div style="font-size:14px;font-weight:700;">${escHtml(tg.label)}</div>
               ${tg.sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(tg.sub)}</div>` : ''}
@@ -3350,9 +3558,8 @@
           <span class="lab-status-pill ${isSafe ? 'ok' : 'bad'}">${escHtml(isSafe ? (step.solvedBadge || '✓ Fits!') : (step.goalBadge || `Goal: ≤ ${limit} ${step.unit || ''}`))}</span>
         </div>
         <div class="lab-stack-wrap">
-          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;">
-            <span class="lab-limit-tag">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
-          </div>
+          <div class="lab-limit-line ${isSafe ? 'safe' : ''}" style="left:${limitPct}%;"></div>
+          <span class="lab-limit-tag ${isSafe ? 'safe' : ''}" style="left:clamp(38px, ${limitPct}%, calc(100% - 38px));">${escHtml(step.limitLabel || `${limit} ${step.unit || ''}`)}</span>
           <div class="lab-stack-track ${isSafe ? 'safe' : 'crash'}">${barsHtml}</div>
         </div>
         <div class="lab-legend">${legendHtml}</div>
@@ -3372,7 +3579,7 @@
     } else if (step.type === 'shardLab') {
       const st = getLabStepState(p.id, ui.pStep, { modeIdx: 0, phaseIdx: 0 });
       const modes = step.modes || [];
-      const cur = modes[st.modeIdx] || modes[0];
+      const cur = modes[st.modeIdx] || modes[0] || {};
       const phases = cur.animPhases || null;
       const activePhase = phases ? (phases[st.phaseIdx] || phases[0]) : null;
       const limit = cur.limit || 80;
@@ -3385,7 +3592,7 @@
       stepSolved = isSafe;
 
       const modeBtns = modes.map((m, i) => `
-        <button class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
+        <button type="button" class="lab-mode-btn ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(m.label)}</button>
       `).join('');
 
       const nodesHtml = (cur.nodes || []).map((nodeName, nIdx) => {
@@ -3405,21 +3612,21 @@
           : `${cur.nodeSub || ''}${cur.nodes.length > 1 && cur.shardTag ? ` • ${cur.shardTag} ${nIdx + 1}/${cur.nodes.length}` : ''}`;
         return `
           <div class="lab-chip-card ${cardCls} ${isPulsing ? 'pulse' : ''}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              <span style="font-size:13px;font-weight:800;">${escHtml(nodeName)}</span>
-              <span style="font-size:12px;font-weight:800;color:${barColor};font-variant-numeric:tabular-nums;">${escHtml(valText)}</span>
+            <div class="lab-chip-head">
+              <span class="lab-chip-name">${escHtml(nodeName)}</span>
+              <span class="lab-chip-val" style="color:${barColor};">${escHtml(valText)}</span>
             </div>
             <div class="lab-mini-track">
               <div class="lab-mini-fill" style="width:${basePct}%;background:${barColor};"></div>
               ${tempPct > 0 ? `<div class="lab-mini-fill" style="width:${tempPct}%;background:var(--primary);"></div>` : ''}
             </div>
-            <div style="font-size:11.5px;color:var(--muted);">${escHtml(subText)}</div>
+            <div class="lab-chip-sub">${escHtml(subText)}</div>
           </div>
         `;
       }).join('');
 
       const animBtnHtml = phases ? `
-        <button class="sec-btn" id="lab-shard-step-btn" style="width:100%;padding:11px 14px;font-size:13.5px;border:1px solid var(--primary);color:var(--primary);">
+        <button type="button" class="sec-btn" id="lab-shard-step-btn" style="width:100%;padding:11px 14px;font-size:13.5px;border:1px solid var(--primary);color:var(--primary);">
           ${escHtml(activePhase.btnLabel || '▶ Step Next Phase')}
         </button>
       ` : '';
@@ -3434,7 +3641,7 @@
       const noteText = (activePhase && activePhase.note) ? activePhase.note : cur.note;
       const fbTone = (activePhase && activePhase.tone) ? activePhase.tone : (cur.tone || (isSafe ? 'ok' : 'bad'));
       if (noteText) {
-        feedbackHtml = `<div class="lab-feedback ${fbTone}">${fmtText(noteText)}</div>`;
+        feedbackHtml = `<div class="lab-feedback ${escHtml(fbTone)}">${fmtText(noteText)}</div>`;
       }
     } else if (step.type === 'gaugeLab') {
       const st = getLabStepState(p.id, ui.pStep, { toggles: {}, lastMsg: '', lastTone: '' });
@@ -3478,7 +3685,7 @@
         }
         return `
           <div class="lab-gauge-row">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:700;">
+            <div class="lab-gauge-head">
               <span>${escHtml(g.label)}</span>
               <span style="color:${color};font-variant-numeric:tabular-nums;">${v}%</span>
             </div>
@@ -3493,7 +3700,7 @@
         const isOn = !!st.toggles[tg.id];
         const cls = isOn ? (tg.trap ? 'trap-on' : 'on') : '';
         return `
-          <button class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
+          <button type="button" class="lab-toggle ${cls}" data-lab-toggle="${escHtml(tg.id)}">
             <div style="min-width:0;">
               <div style="font-size:14px;font-weight:700;">${escHtml(tg.label)}</div>
               ${tg.sub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(tg.sub)}</div>` : ''}
@@ -3525,7 +3732,7 @@
       const rounds = step.rounds || [];
       const st = getLabStepState(p.id, ui.pStep, { roundIdx: 0, picks: {} });
       if (st.roundIdx >= rounds.length) st.roundIdx = 0;
-      const rd = rounds[st.roundIdx];
+      const rd = rounds[st.roundIdx] || {};
       const picked = st.picks[st.roundIdx];
       const allAnswered = rounds.every((_, idx) => st.picks[idx] !== undefined);
       stepSolved = allAnswered;
@@ -3540,8 +3747,8 @@
 
       const cellsHtml = (rd.readouts || []).map(r => `
         <div class="lab-readout-cell">
-          <span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">${escHtml(r.label)}</span>
-          <span style="font-size:15px;font-weight:800;color:${r.tone === 'bad' ? 'var(--danger)' : (r.tone === 'ok' ? 'var(--success)' : (r.tone === 'warn' ? 'var(--warn)' : 'var(--text)'))};">${escHtml(r.value)}</span>
+          <span class="lab-readout-label">${escHtml(r.label)}</span>
+          <span class="lab-readout-val" style="color:${r.tone === 'bad' ? 'var(--danger)' : (r.tone === 'ok' ? 'var(--success)' : (r.tone === 'warn' ? 'var(--warn)' : 'var(--text)'))};">${escHtml(r.value)}</span>
         </div>
       `).join('');
 
@@ -3553,27 +3760,27 @@
           else if (oi === picked) { cls += ' wrong'; prefix = '✕ '; }
           else cls += ' dim';
         }
-        return `<button class="${cls}" data-lab-check-opt="${oi}">${prefix}${escHtml(opt)}</button>`;
+        return `<button type="button" class="${cls}" data-lab-check-opt="${oi}">${prefix}${escHtml(opt)}</button>`;
       }).join('');
 
       const nextRoundBtn = (picked !== undefined && st.roundIdx < rounds.length - 1)
-        ? `<button class="sec-btn" id="lab-check-next-round" style="width:100%;padding:11px;font-size:14px;border:1px solid var(--primary);color:var(--primary);">Next Check (${st.roundIdx + 2}/${rounds.length}) →</button>`
+        ? `<button type="button" class="sec-btn" id="lab-check-next-round" style="width:100%;padding:11px;font-size:14px;border:1px solid var(--primary);color:var(--primary);">Next Check (${st.roundIdx + 2}/${rounds.length}) →</button>`
         : '';
 
       stageHtml = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-          <span style="font-size:12px;font-weight:800;color:var(--muted);">CHECK ${st.roundIdx + 1} OF ${rounds.length}</span>
+        <div class="lab-check-head">
+          <span>CHECK ${st.roundIdx + 1} OF ${rounds.length}</span>
           <div style="width:96px;display:flex;gap:5px;">${rdDots}</div>
         </div>
-        <div class="lab-readout-grid">${cellsHtml}</div>
-        <div style="font-size:14.5px;font-weight:700;line-height:1.4;">${fmtText(rd.prompt)}</div>
+        ${cellsHtml ? `<div class="lab-readout-grid">${cellsHtml}</div>` : ''}
+        <div class="lab-check-prompt">${fmtText(rd.prompt || '')}</div>
         <div style="display:flex;flex-direction:column;gap:8px;">${optsHtml}</div>
         ${nextRoundBtn}
       `;
 
       if (picked !== undefined) {
         const right = picked === rd.ans;
-        feedbackHtml = `<div class="lab-feedback ${right ? 'ok' : 'bad'}">${right ? '✓ ' : ''}${fmtText(rd.exp)}</div>`;
+        feedbackHtml = `<div class="lab-feedback ${right ? 'ok' : 'bad'}">${right ? '✓ ' : ''}${fmtText(rd.exp || '')}</div>`;
       }
     } else if (step.type === 'routerLab') {
       const scenarios = step.scenarios || [];
@@ -3582,7 +3789,7 @@
       const tiles = step.tiles || [];
 
       const pillsHtml = scenarios.map((sc, i) => `
-        <button class="lab-constraint-pill ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(sc.label)}</button>
+        <button type="button" class="lab-constraint-pill ${i === st.modeIdx ? 'active' : ''}" data-lab-mode="${i}">${escHtml(sc.label)}</button>
       `).join('');
 
       const tilesHtml = tiles.map(t => {
@@ -3597,8 +3804,8 @@
         return `
           <div class="lab-router-tile ${cls}">
             ${badge}
-            <div style="font-size:14px;font-weight:800;line-height:1.25;">${escHtml(t.name)}</div>
-            <div style="font-size:11.5px;color:var(--muted);line-height:1.32;">${escHtml(t.sub || '')}</div>
+            <div class="lab-router-name">${escHtml(t.name)}</div>
+            <div class="lab-router-sub">${escHtml(t.sub || '')}</div>
           </div>
         `;
       }).join('');
@@ -3609,10 +3816,8 @@
               const color = m.tone === 'ok' ? 'var(--success)' : (m.tone === 'bad' ? 'var(--danger)' : (m.tone === 'warn' ? 'var(--warn)' : 'var(--primary)'));
               return `
                 <div class="lab-mini-metric">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:11px;font-weight:700;color:var(--muted);">
-                    <span>${escHtml(m.label)}</span>
-                    <span style="color:${color};font-weight:800;">${escHtml(m.text || '')}</span>
-                  </div>
+                  <div class="lab-mini-metric-label">${escHtml(m.label)}</div>
+                  <div class="lab-mini-metric-val" style="color:${color};">${escHtml(m.text || '')}</div>
                   <div class="lab-mini-track">
                     <div class="lab-mini-fill" style="width:${Math.max(6, Math.min(100, m.pct || 0))}%;background:${color};"></div>
                   </div>
@@ -3643,7 +3848,7 @@
       const serA = st.fixed && step.fixedA ? step.fixedA : (step.seriesA || []);
       const serB = st.fixed && step.fixedB ? step.fixedB : (step.seriesB || []);
       const maxY = step.maxY || 1.0;
-      const padL = 26, padR = 12, padT = 14, padB = 22, w = 300, h = 136;
+      const padL = 24, padR = 14, padT = 18, padB = 20, w = 320, h = 132;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
       const toX = idx => padL + (maxI > 0 ? (idx / maxI) * plotW : 0);
@@ -3659,9 +3864,21 @@
       const curB = serB[st.stepIdx] ?? 0;
       const bestIdx = typeof step.bestIdx === 'number' ? step.bestIdx : 2;
       const bestX = toX(bestIdx);
+      const bestAnchor = bestX < padL + 42 ? 'start' : (bestX > w - padR - 42 ? 'end' : 'middle');
+      const bestTextX = bestAnchor === 'start' ? Math.max(padL, bestX) : (bestAnchor === 'end' ? Math.min(w - padR, bestX) : bestX);
       const isDiverged = !st.fixed && st.stepIdx > bestIdx;
       const isSweetSpot = st.fixed || st.stepIdx === bestIdx;
       stepSolved = st.fixed || st.stepIdx >= bestIdx;
+
+      const colorA = 'var(--success)';
+      const colorB = isDiverged ? 'var(--danger)' : 'var(--warn)';
+      const baseLineY = (padT + plotH).toFixed(1);
+      const areaA = st.stepIdx > 0 ? `${toX(0).toFixed(1)},${baseLineY} ${ptsA} ${toX(st.stepIdx).toFixed(1)},${baseLineY}` : '';
+      const areaB = st.stepIdx > 0 ? `${toX(0).toFixed(1)},${baseLineY} ${ptsB} ${toX(st.stepIdx).toFixed(1)},${baseLineY}` : '';
+      const gridLinesHtml = [0.25, 0.5, 0.75].map(frac => {
+        const gy = (padT + plotH * frac).toFixed(1);
+        return `<line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="var(--border)" stroke-width="0.9" stroke-dasharray="2 3" opacity="0.55"/>`;
+      }).join('');
 
       const statusText = st.fixed
         ? (step.fixedBadge || '✓ Stabilized')
@@ -3674,32 +3891,37 @@
           <span class="lab-status-pill ${statusTone}">${escHtml(statusText)}</span>
         </div>
 
-        <svg viewBox="0 0 ${w} ${h}" class="lab-curve-svg" aria-hidden="true">
-          <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
-          <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
-          <line x1="${bestX.toFixed(1)}" y1="${padT}" x2="${bestX.toFixed(1)}" y2="${padT + plotH}" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.7"/>
-          <text x="${bestX.toFixed(1)}" y="${padT - 3}" text-anchor="middle" fill="var(--success)" font-size="9.5" font-weight="800">${escHtml(step.bestLabel || 'Best')}</text>
-          ${oldGhostB ? `<polyline points="${oldGhostB}" fill="none" stroke="#f28b82" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.45"/>` : ''}
-          <polyline points="${ptsA}" fill="none" stroke="#5fd68a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <polyline points="${ptsB}" fill="none" stroke="${isDiverged ? '#f28b82' : '#fbbf24'}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curA).toFixed(1)}" r="4.5" fill="#5fd68a"/>
-          <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curB).toFixed(1)}" r="4.5" fill="${isDiverged ? '#f28b82' : '#fbbf24'}"/>
-          <text x="${padL}" y="${h - 4}" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[0] ?? 1))}</text>
-          <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[maxI] ?? maxI + 1))}</text>
-        </svg>
+        <div class="lab-curve-card">
+          <svg viewBox="0 0 ${w} ${h}" class="lab-curve-svg" aria-hidden="true">
+            ${gridLinesHtml}
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+            <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+            <line x1="${bestX.toFixed(1)}" y1="${padT}" x2="${bestX.toFixed(1)}" y2="${padT + plotH}" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.72"/>
+            <text x="${bestTextX.toFixed(1)}" y="${padT - 5}" text-anchor="${bestAnchor}" fill="var(--success)" font-size="9.5" font-weight="800">${escHtml(step.bestLabel || 'Best')}</text>
+            ${areaA ? `<polygon points="${areaA}" fill="${colorA}" fill-opacity="0.11"/>` : ''}
+            ${areaB ? `<polygon points="${areaB}" fill="${colorB}" fill-opacity="0.11"/>` : ''}
+            ${oldGhostB ? `<polyline points="${oldGhostB}" fill="none" stroke="var(--danger)" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.45"/>` : ''}
+            <polyline points="${ptsA}" fill="none" stroke="${colorA}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="${ptsB}" fill="none" stroke="${colorB}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curA).toFixed(1)}" r="4.5" fill="${colorA}"/>
+            <circle cx="${toX(st.stepIdx).toFixed(1)}" cy="${toY(curB).toFixed(1)}" r="4.5" fill="${colorB}"/>
+            <text x="${padL}" y="${h - 4}" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[0] ?? 1))}</text>
+            <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="var(--muted)" font-size="10" font-weight="700">${escHtml(String(labels[maxI] ?? maxI + 1))}</text>
+          </svg>
+        </div>
 
         <div class="lab-curve-stats">
           <div class="lab-readout-cell">
-            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">${escHtml(step.labelA || 'Series A')}</span>
-            <span style="font-size:15px;font-weight:800;color:#5fd68a;">${curA.toFixed(2)}</span>
+            <span class="lab-readout-label">${escHtml(step.labelA || 'Series A')}</span>
+            <span class="lab-readout-val" style="color:${colorA};">${curA.toFixed(2)}</span>
           </div>
           <div class="lab-readout-cell">
-            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">${escHtml(step.labelB || 'Series B')}</span>
-            <span style="font-size:15px;font-weight:800;color:${isDiverged ? 'var(--danger)' : '#fbbf24'};">${curB.toFixed(2)}</span>
+            <span class="lab-readout-label">${escHtml(step.labelB || 'Series B')}</span>
+            <span class="lab-readout-val" style="color:${colorB};">${curB.toFixed(2)}</span>
           </div>
           <div class="lab-readout-cell">
-            <span style="font-size:10.5px;font-weight:700;color:var(--muted);">Gap</span>
-            <span style="font-size:15px;font-weight:800;color:${isDiverged ? 'var(--danger)' : 'var(--text)'};">+${Math.max(0, curB - curA).toFixed(2)}</span>
+            <span class="lab-readout-label">Gap</span>
+            <span class="lab-readout-val" style="color:${isDiverged ? 'var(--danger)' : 'var(--text)'};">+${Math.max(0, curB - curA).toFixed(2)}</span>
           </div>
         </div>
 
@@ -3709,14 +3931,14 @@
             <div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.stepperHint || '')}</div>
           </div>
           <div class="lab-stepper">
-            <button class="lab-step-btn" data-lab-curve-step="-1" ${st.stepIdx <= 0 ? 'disabled' : ''}>−</button>
+            <button type="button" class="lab-step-btn" data-lab-curve-step="-1" ${st.stepIdx <= 0 ? 'disabled' : ''}>−</button>
             <span class="lab-step-val">${escHtml(String(labels[st.stepIdx] ?? st.stepIdx + 1))}</span>
-            <button class="lab-step-btn" data-lab-curve-step="1" ${st.stepIdx >= maxI ? 'disabled' : ''}>+</button>
+            <button type="button" class="lab-step-btn" data-lab-curve-step="1" ${st.stepIdx >= maxI ? 'disabled' : ''}>+</button>
           </div>
         </div>
 
         ${step.fixLabel ? `
-          <button class="lab-toggle ${st.fixed ? 'on' : ''}" id="lab-curve-fix-btn">
+          <button type="button" class="lab-toggle ${st.fixed ? 'on' : ''}" id="lab-curve-fix-btn">
             <div style="min-width:0;">
               <div style="font-size:14px;font-weight:700;">${escHtml(step.fixLabel)}</div>
               ${step.fixSub ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${escHtml(step.fixSub)}</div>` : ''}
@@ -3732,6 +3954,353 @@
       if (noteTxt) {
         feedbackHtml = `<div class="lab-feedback ${statusTone}">${fmtText(noteTxt)}</div>`;
       }
+    } else if (step.type === 'tokenLink') {
+      const items = Array.isArray(step.items) ? step.items : [];
+      const st = getLabStepState(p.id, ui.pStep, { selectedId: step.defaultSelectedId || null });
+      const anchorId = step.anchorId || ((items.find(it => it && it.anchor) || {}).id) || (items.length ? items[items.length - 1].id : null);
+      const anchorIdx = items.findIndex(it => it && it.id === anchorId);
+      const selectedIdx = items.findIndex(it => it && it.id === st.selectedId);
+      const selectedItem = selectedIdx !== -1 ? items[selectedIdx] : null;
+      stepSolved = step.correctId ? (st.selectedId === step.correctId) : true;
+
+      const svgW = 320, svgH = 66, baseY = 60;
+      const colCount = Math.max(1, items.length);
+      const colX = idx => ((idx + 0.5) / colCount) * svgW;
+      const arcPath = (i1, i2) => {
+        const x1 = colX(i1);
+        const x2 = colX(i2);
+        const dist = Math.abs(x2 - x1);
+        const frac = Math.min(1, dist / 260);
+        const ctrlY = (30 - frac * 32).toFixed(1);
+        return `M ${x1.toFixed(1)} ${baseY} C ${x1.toFixed(1)} ${ctrlY} ${x2.toFixed(1)} ${ctrlY} ${x2.toFixed(1)} ${baseY}`;
+      };
+
+      const ghostArcsHtml = anchorIdx !== -1
+        ? items.map((it, idx) => {
+            if (idx === anchorIdx) return '';
+            return `<path class="lab-link-ghost" d="${arcPath(idx, anchorIdx)}" fill="none" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.62"/>`;
+          }).join('')
+        : '';
+
+      let activeArcHtml = '';
+      if (anchorIdx !== -1 && selectedIdx !== -1 && selectedIdx !== anchorIdx) {
+        const arcTone = step.correctId
+          ? (selectedItem.id === step.correctId ? 'ok' : (selectedItem.tone || 'warn'))
+          : (selectedItem.tone || 'ok');
+        const arcColor = arcTone === 'ok' ? 'var(--success)' : (arcTone === 'bad' ? 'var(--danger)' : (arcTone === 'warn' ? 'var(--warn)' : 'var(--primary)'));
+        const d = arcPath(selectedIdx, anchorIdx);
+        const sx = colX(selectedIdx).toFixed(1);
+        const ax = colX(anchorIdx).toFixed(1);
+        activeArcHtml = `
+          <path class="lab-link-glow ${escHtml(arcTone)}" d="${d}" fill="none" stroke="${arcColor}" stroke-width="7" stroke-linecap="round" opacity="0.22"/>
+          <path class="lab-link-arc ${escHtml(arcTone)}" d="${d}" fill="none" stroke="${arcColor}" stroke-width="2.6" stroke-linecap="round" pathLength="1"/>
+          <circle class="lab-link-dot" cx="${sx}" cy="${baseY}" r="4" fill="${arcColor}"/>
+          <circle class="lab-link-dot anchor" cx="${ax}" cy="${baseY}" r="4.5" fill="${arcColor}"/>
+        `;
+      } else if (anchorIdx !== -1) {
+        activeArcHtml = `<circle class="lab-link-dot anchor" cx="${colX(anchorIdx).toFixed(1)}" cy="${baseY}" r="4" fill="var(--primary)"/>`;
+      }
+
+      const pillsHtml = items.map(it => {
+        const isAnchor = it.id === anchorId;
+        const isSel = it.id === st.selectedId;
+        let toneCls = '';
+        if (isSel) {
+          toneCls = step.correctId
+            ? (it.id === step.correctId ? 'ok' : (it.tone || 'warn'))
+            : (it.tone || 'ok');
+        }
+        const cls = `lab-token-pill${isAnchor ? ' anchor' : ''}${isSel ? ` selected ${toneCls}` : ''}`;
+        const tapAttr = (isAnchor && !it.clickable) ? 'data-lab-anchor="1"' : `data-lab-token-id="${escHtml(it.id)}"`;
+        return `
+          <button type="button" class="${cls}" ${tapAttr}>
+            <span class="lab-token-label">${escHtml(it.label)}</span>
+            ${it.sub ? `<span class="lab-token-sub">${escHtml(it.sub)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      const bars = (selectedItem && Array.isArray(selectedItem.bars) && selectedItem.bars.length)
+        ? selectedItem.bars
+        : (Array.isArray(step.idleBars) ? step.idleBars : []);
+      const barsHtml = bars.length
+        ? `<div class="lab-link-bars">
+            ${bars.map(b => {
+              const rawVal = b.pct !== undefined ? Number(b.pct) : (typeof b.value === 'number' ? (b.value > 0 && b.value <= 1 ? Math.round(b.value * 100) : Math.round(b.value)) : 0);
+              const pct = Math.max(0, Math.min(100, isNaN(rawVal) ? 0 : rawVal));
+              const bColor = b.color || (b.tone === 'ok' ? 'var(--success)' : (b.tone === 'bad' ? 'var(--danger)' : (b.tone === 'warn' ? 'var(--warn)' : 'var(--primary)')));
+              const valStr = b.text !== undefined ? b.text : (b.valText !== undefined ? b.valText : `${pct}%`);
+              return `
+                <div class="lab-link-bar lab-gauge-row">
+                  <div class="lab-link-bar-head lab-gauge-head">
+                    <span>${escHtml(b.label || '')}</span>
+                    <span style="color:${bColor};font-variant-numeric:tabular-nums;">${escHtml(String(valStr))}</span>
+                  </div>
+                  <div class="lab-link-bar-track lab-gauge-track">
+                    <div class="lab-link-bar-fill lab-gauge-fill" style="width:${pct}%;background:${bColor};"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>`
+        : '';
+
+      stageHtml = `
+        <div class="lab-link-wrap">
+          ${step.context ? `<div class="lab-link-context">${fmtText(step.context)}</div>` : ''}
+          <svg viewBox="0 0 ${svgW} ${svgH}" class="lab-link-svg" aria-hidden="true">
+            ${ghostArcsHtml}
+            ${activeArcHtml}
+          </svg>
+          <div class="lab-link-grid" style="--cols:${colCount};">
+            ${pillsHtml}
+          </div>
+          ${barsHtml}
+        </div>
+      `;
+
+      if (selectedItem && selectedItem.note) {
+        const fbTone = selectedItem.noteTone || (step.correctId ? (selectedItem.id === step.correctId ? 'ok' : (selectedItem.tone || 'warn')) : (selectedItem.tone || 'ok'));
+        feedbackHtml = `<div class="lab-feedback ${escHtml(fbTone)}">${fmtText(selectedItem.note)}</div>`;
+      } else if (step.idleNote) {
+        feedbackHtml = `<div class="lab-feedback">${fmtText(step.idleNote)}</div>`;
+      }
+    } else if (step.type === 'stepWalk') {
+      const frames = Array.isArray(step.frames) ? step.frames : [];
+      const st = getLabStepState(p.id, ui.pStep, { frameIdx: 0 });
+      if (frames.length && (st.frameIdx < 0 || st.frameIdx >= frames.length)) st.frameIdx = 0;
+      const frame = frames[st.frameIdx] || {};
+      const isFinal = frames.length === 0 || st.frameIdx >= frames.length - 1;
+      const visualMode = step.visualMode || 'chain';
+      stepSolved = isFinal;
+
+      const pipsHtml = frames.map((_, idx) => {
+        let cls = 'lab-walk-pip';
+        if (idx < st.frameIdx) cls += ' done';
+        if (idx === st.frameIdx) cls += ' current';
+        return `<button type="button" class="${cls}" data-lab-walk-idx="${idx}" aria-label="Step ${idx + 1} of ${frames.length}"></button>`;
+      }).join('');
+
+      const metricTone = frame.metricTone || (isFinal ? 'ok' : '');
+      const metricHtml = frame.metric
+        ? `<span class="lab-status-pill ${escHtml(metricTone)}">${escHtml(frame.metric)}</span>`
+        : '';
+
+      let canvasHtml = '';
+      if (visualMode === 'blocks') {
+        const rawBlocks = Array.isArray(frame.blocks)
+          ? frame.blocks
+          : (Array.isArray(frame.tiles)
+              ? frame.tiles
+              : (Array.isArray(step.blocks) ? step.blocks.slice(0, frame.revealCount || (st.frameIdx + 1)) : []));
+        canvasHtml = `
+          <div class="lab-walk-blocks">
+            ${rawBlocks.map((b, bi) => {
+              const isFresh = b.fresh !== undefined ? !!b.fresh : (bi === rawBlocks.length - 1 && st.frameIdx > 0);
+              const tone = b.tone || '';
+              const cStyle = b.color ? `style="--tile-c:${escHtml(b.color)};"` : '';
+              return `
+                <div class="lab-walk-block ${escHtml(tone)} ${isFresh ? 'fresh' : ''} ${b.dim ? 'dim' : ''}" ${cStyle}>
+                  ${(b.kicker || b.badge || b.tag) ? `<span class="lab-walk-block-tag">${escHtml(b.kicker || b.badge || b.tag)}</span>` : ''}
+                  <div class="lab-walk-block-title">${escHtml(b.title || b.label || '')}</div>
+                  ${(b.sub || b.desc) ? `<div class="lab-walk-block-sub">${fmtText(b.sub || b.desc)}</div>` : ''}
+                  ${(b.value || b.meta) ? `<div class="lab-walk-block-meta">${escHtml(b.value || b.meta)}</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else if (visualMode === 'scatterLine') {
+        const normPt = pt => Array.isArray(pt)
+          ? { x: Number(pt[0]) || 0, y: Number(pt[1]) || 0 }
+          : { x: Number(pt && pt.x) || 0, y: Number(pt && pt.y) || 0, color: pt && pt.color, tone: pt && pt.tone, label: pt && pt.label };
+        const pts = (Array.isArray(frame.points) ? frame.points : (Array.isArray(step.points) ? step.points : [])).map(normPt);
+        const allPts = [];
+        (Array.isArray(step.points) ? step.points : []).forEach(pt => allPts.push(normPt(pt)));
+        frames.forEach(fr => {
+          if (fr && Array.isArray(fr.points)) fr.points.forEach(pt => allPts.push(normPt(pt)));
+        });
+        const maxPx = allPts.reduce((mx, pt) => Math.max(mx, pt.x), 0);
+        const maxPy = allPts.reduce((mx, pt) => Math.max(mx, pt.y), 0);
+        const xMin = typeof step.xMin === 'number' ? step.xMin : 0;
+        const yMin = typeof step.yMin === 'number' ? step.yMin : 0;
+        const xMax = typeof step.xMax === 'number' ? step.xMax : (maxPx <= 1 && maxPx > 0 ? 1 : (maxPx <= 10 ? 10 : Math.ceil(maxPx * 1.1)));
+        const yMax = typeof step.yMax === 'number' ? step.yMax : (maxPy <= 1 && maxPy > 0 ? 1 : (maxPy <= 10 ? 10 : Math.ceil(maxPy * 1.1)));
+
+        const w = 320, h = 152, padL = 28, padR = 16, padT = 16, padB = 22;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+        const toX = v => padL + ((v - xMin) / Math.max(0.0001, xMax - xMin)) * plotW;
+        const toY = v => padT + plotH - ((v - yMin) / Math.max(0.0001, yMax - yMin)) * plotH;
+
+        const clampLinear = (m, b) => {
+          const hits = [];
+          const pushHit = (x, y) => {
+            if (x >= xMin - 1e-6 && x <= xMax + 1e-6 && y >= yMin - 1e-6 && y <= yMax + 1e-6) {
+              if (!hits.some(q => Math.abs(q.x - x) < 1e-4 && Math.abs(q.y - y) < 1e-4)) {
+                hits.push({ x: Math.max(xMin, Math.min(xMax, x)), y: Math.max(yMin, Math.min(yMax, y)) });
+              }
+            }
+          };
+          pushHit(xMin, m * xMin + b);
+          pushHit(xMax, m * xMax + b);
+          if (Math.abs(m) > 1e-6) {
+            pushHit((yMin - b) / m, yMin);
+            pushHit((yMax - b) / m, yMax);
+          }
+          if (hits.length < 2) {
+            return [
+              { x: xMin, y: Math.max(yMin, Math.min(yMax, m * xMin + b)) },
+              { x: xMax, y: Math.max(yMin, Math.min(yMax, m * xMax + b)) }
+            ];
+          }
+          hits.sort((a, c) => a.x - c.x);
+          return [hits[0], hits[hits.length - 1]];
+        };
+
+        const resolveLine = fr => {
+          if (!fr) return null;
+          if (Array.isArray(fr.line) && fr.line.length >= 2) {
+            const lp = fr.line.map(normPt);
+            let evalY = null;
+            if (lp.length === 2 && Math.abs(lp[1].x - lp[0].x) > 1e-6) {
+              const m = (lp[1].y - lp[0].y) / (lp[1].x - lp[0].x);
+              const b = lp[0].y - m * lp[0].x;
+              evalY = x => m * x + b;
+            }
+            return { pts: lp, evalY };
+          }
+          if (fr.line && typeof fr.line === 'object') {
+            if (typeof fr.line.m === 'number' && typeof fr.line.b === 'number') {
+              return { pts: clampLinear(fr.line.m, fr.line.b), evalY: x => fr.line.m * x + fr.line.b };
+            }
+            if (typeof fr.line.slope === 'number' && typeof fr.line.intercept === 'number') {
+              return { pts: clampLinear(fr.line.slope, fr.line.intercept), evalY: x => fr.line.slope * x + fr.line.intercept };
+            }
+            if (typeof fr.line.x1 === 'number' && typeof fr.line.x2 === 'number') {
+              const p1 = { x: fr.line.x1, y: Number(fr.line.y1) || 0 };
+              const p2 = { x: fr.line.x2, y: Number(fr.line.y2) || 0 };
+              const evalY = Math.abs(p2.x - p1.x) > 1e-6
+                ? x => p1.y + ((p2.y - p1.y) / (p2.x - p1.x)) * (x - p1.x)
+                : null;
+              return { pts: [p1, p2], evalY };
+            }
+          }
+          if (typeof fr.slope === 'number' && typeof fr.intercept === 'number') {
+            return { pts: clampLinear(fr.slope, fr.intercept), evalY: x => fr.slope * x + fr.intercept };
+          }
+          return null;
+        };
+
+        const activeLine = resolveLine(frame);
+        const prevLine = st.frameIdx > 0 ? resolveLine(frames[st.frameIdx - 1]) : null;
+        const lineColor = frame.lineColor || (metricTone === 'ok' ? 'var(--success)' : (metricTone === 'bad' ? 'var(--danger)' : (metricTone === 'warn' ? 'var(--warn)' : 'var(--primary)')));
+
+        const gridSvg = [0.25, 0.5, 0.75].map(frac => {
+          const gy = (padT + plotH * frac).toFixed(1);
+          const gx = (padL + plotW * frac).toFixed(1);
+          return `
+            <line x1="${padL}" y1="${gy}" x2="${w - padR}" y2="${gy}" stroke="var(--border)" stroke-width="0.85" stroke-dasharray="2 3" opacity="0.5"/>
+            <line x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="0.85" stroke-dasharray="2 3" opacity="0.35"/>
+          `;
+        }).join('');
+
+        const residualsSvg = ((frame.showResiduals || step.showResiduals) && activeLine && activeLine.evalY)
+          ? pts.map(pt => {
+              const ly = Math.max(yMin, Math.min(yMax, activeLine.evalY(pt.x)));
+              return `<line class="lab-scatter-resid" x1="${toX(pt.x).toFixed(1)}" y1="${toY(pt.y).toFixed(1)}" x2="${toX(pt.x).toFixed(1)}" y2="${toY(ly).toFixed(1)}" stroke="var(--danger)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.72"/>`;
+            }).join('')
+          : '';
+
+        const prevLineSvg = prevLine
+          ? `<polyline points="${prevLine.pts.map(pt => `${toX(pt.x).toFixed(1)},${toY(pt.y).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.38"/>`
+          : '';
+
+        const activeLineSvg = activeLine
+          ? `<polyline class="lab-scatter-line" points="${activeLine.pts.map(pt => `${toX(pt.x).toFixed(1)},${toY(pt.y).toFixed(1)}`).join(' ')}" fill="none" stroke="${lineColor}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`
+          : '';
+
+        const dotsSvg = pts.map(pt => {
+          const dotColor = pt.color || (pt.tone === 'ok' ? 'var(--success)' : (pt.tone === 'bad' ? 'var(--danger)' : (pt.tone === 'warn' ? 'var(--warn)' : 'var(--primary)')));
+          return `<circle class="lab-scatter-pt" cx="${toX(pt.x).toFixed(1)}" cy="${toY(pt.y).toFixed(1)}" r="4.5" fill="${dotColor}" stroke="var(--surface)" stroke-width="1.5"/>`;
+        }).join('');
+
+        canvasHtml = `
+          <div class="lab-curve-card lab-walk-scatter">
+            <svg viewBox="0 0 ${w} ${h}" class="lab-scatter-svg" aria-hidden="true">
+              ${gridSvg}
+              <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+              <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1.2"/>
+              ${residualsSvg}
+              ${prevLineSvg}
+              ${activeLineSvg}
+              ${dotsSvg}
+              ${frame.lineLabel ? `<text x="${w - padR}" y="${padT - 3}" text-anchor="end" fill="${lineColor}" font-size="9.5" font-weight="800">${escHtml(frame.lineLabel)}</text>` : ''}
+              ${step.xLabel ? `<text x="${(padL + plotW / 2).toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="var(--muted)" font-size="9.5" font-weight="700">${escHtml(step.xLabel)}</text>` : ''}
+              ${step.yLabel ? `<text x="${padL + 2}" y="${padT - 3}" text-anchor="start" fill="var(--muted)" font-size="9.5" font-weight="700">${escHtml(step.yLabel)}</text>` : ''}
+            </svg>
+          </div>
+        `;
+      } else {
+        const rawNodes = Array.isArray(frame.nodes)
+          ? frame.nodes
+          : (Array.isArray(step.nodes)
+              ? step.nodes.slice(0, frame.revealCount || (st.frameIdx + 1))
+              : frames.slice(0, st.frameIdx + 1)
+                  .filter(fr => fr && fr.node)
+                  .map(fr => ({
+                    ...fr.node,
+                    arrowLabel: fr.connectorLabel || fr.node.arrowLabel || ''
+                  })));
+        canvasHtml = `
+          <div class="lab-walk-chain">
+            ${rawNodes.map((n, ni) => {
+              const isFresh = n.fresh !== undefined ? !!n.fresh : (ni === rawNodes.length - 1 && st.frameIdx > 0);
+              const tone = n.tone || (isFresh ? 'primary' : '');
+              const arrowHtml = ni > 0
+                ? `<div class="lab-walk-arrow ${escHtml(tone)}" aria-hidden="true">
+                    <svg class="lab-walk-arrow-svg" viewBox="0 0 24 22" width="24" height="22">
+                      <line x1="12" y1="1" x2="12" y2="15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="3 3"/>
+                      <path d="M7 11 L12 17 L17 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    ${n.arrowLabel ? `<span class="lab-walk-arrow-label">${escHtml(n.arrowLabel)}</span>` : ''}
+                  </div>`
+                : '';
+              return `
+                ${arrowHtml}
+                <div class="lab-walk-node ${escHtml(tone)} ${isFresh ? 'fresh' : ''}">
+                  <div class="lab-walk-node-head">
+                    <span class="lab-walk-node-title">${escHtml(n.title || n.label || '')}</span>
+                    ${(n.badge || n.value || n.meta) ? `<span class="lab-walk-node-badge">${escHtml(n.badge || n.value || n.meta)}</span>` : ''}
+                  </div>
+                  ${(n.sub || n.desc) ? `<div class="lab-walk-node-sub">${fmtText(n.sub || n.desc)}</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      const walkActionHtml = !isFinal
+        ? `<button type="button" class="lab-walk-next-btn primary-btn" id="lab-walk-next">+ ${escHtml(step.actionLabel || 'Next step')} (${st.frameIdx + 1}/${frames.length})</button>`
+        : (frames.length > 1
+            ? `<button type="button" class="lab-walk-reset-btn sec-btn" id="lab-walk-reset">↻ Replay steps</button>`
+            : '');
+
+      stageHtml = `
+        <div class="lab-walk-head">
+          <div class="lab-walk-pips">${pipsHtml}</div>
+          ${metricHtml}
+        </div>
+        <div class="lab-walk-canvas" data-walk-mode="${escHtml(visualMode)}">
+          ${canvasHtml}
+        </div>
+        ${walkActionHtml ? `<div class="lab-walk-actions">${walkActionHtml}</div>` : ''}
+      `;
+
+      if (frame.caption) {
+        feedbackHtml = `<div class="lab-feedback ${escHtml(metricTone)}">${fmtText(frame.caption)}</div>`;
+      }
     } else if (step.type === 'summary') {
       const rulesHtml = (step.rules || []).map((rule, idx) => `
         <div class="lab-summary-rule">
@@ -3743,7 +4312,7 @@
         <div style="display:flex;flex-direction:column;gap:9px;">
           ${rulesHtml}
         </div>
-        <button class="sec-btn" id="lab-replay-btn" style="width:100%;padding:11px;font-size:14px;">↻ Replay Lab from Step 1</button>
+        <button type="button" class="sec-btn" id="lab-replay-btn" style="width:100%;padding:11px;font-size:14px;">↻ Replay Lab from Step 1</button>
       `;
     }
 
@@ -3751,8 +4320,9 @@
     if (Array.isArray(step.terms) && step.terms.length) {
       const tSt = getLabStepState(p.id, `${ui.pStep}:terms`, { openIdx: -1 });
       const openItem = (tSt.openIdx >= 0 && tSt.openIdx < step.terms.length) ? step.terms[tSt.openIdx] : null;
+      const openQueued = openItem ? isTermQueued(openItem.term) : false;
       const chips = step.terms.map((item, idx) => `
-        <button class="lab-term-chip ${idx === tSt.openIdx ? 'open' : ''}" data-lab-term-idx="${idx}">
+        <button type="button" class="lab-term-chip ${idx === tSt.openIdx ? 'open' : ''}" data-lab-term-idx="${idx}">
           <span>💡</span><span>${escHtml(item.term)}</span>
         </button>
       `).join('');
@@ -3762,8 +4332,11 @@
           <div class="lab-term-row">${chips}</div>
           ${openItem ? `
             <div class="lab-term-card">
-              <div style="font-size:13px;font-weight:800;color:var(--primary);margin-bottom:3px;">${escHtml(openItem.term)}</div>
-              <div style="font-size:13px;line-height:1.48;color:var(--text);">${fmtText(openItem.plain)}</div>
+              <div class="lab-term-card-head">
+                <div class="lab-term-card-title">${escHtml(openItem.term)}</div>
+                <button type="button" class="lab-term-queue-btn ${openQueued ? 'queued' : ''}" data-lab-queue-term="${escHtml(openItem.term)}">${openQueued ? '✓ Queued' : '+ Queue'}</button>
+              </div>
+              <div class="lab-term-card-body">${fmtText(openItem.plain)}</div>
             </div>
           ` : ''}
         </div>
@@ -3771,41 +4344,52 @@
     }
 
     const isLastStep = ui.pStep >= steps.length - 1;
-    const ctaText = isLastStep
+    const rawCtaText = isLastStep
       ? (isDone ? (hasNextActiveLab ? '✓ Mastered • Next Lab →' : '✓ Lab Mastered') : '✓ Mark Lab Mastered')
       : (step.cta || 'Continue →');
-    const ctaCls = (isLastStep || stepSolved) ? 'success-btn' : 'primary-btn';
+    const hasTrailingArrow = /\s*→\s*$/.test(rawCtaText);
+    const ctaLabel = rawCtaText.replace(/\s*→\s*$/, '').trim();
+    const ctaToneCls = (isLastStep || stepSolved) ? 'success' : 'primary';
     const ctaId = isLastStep ? 'p-got-it' : 'p-next-step';
+    const selBarHtml = renderSelQueueBarHtml();
 
     return `
-      <div class="selector-bar">
-        <button class="dropdown-btn" id="open-principle-picker">
-          <span class="dropdown-btn-label">${escHtml(selectorTitle)}</span>
+      <div class="lab-top-row">
+        <button type="button" class="lab-picker-btn" id="open-principle-picker">
+          <span class="lab-picker-label dropdown-btn-label">${escHtml(selectorTitle)}</span>
           <span class="dropdown-caret">▾</span>
         </button>
-        <span style="font-size:12.5px;font-weight:700;color:var(--muted);white-space:nowrap;">${ui.pStep + 1}/${steps.length}</span>
+        <button type="button" class="queue-pill-btn ${queueCount > 0 ? 'has-items' : ''}" id="open-queue-btn" title="Dig Deeper & Term Queue">
+          ${queueCount > 0 ? `✨ ${queueCount}` : '🔍'}
+        </button>
+        <span class="lab-step-count">${ui.pStep + 1}/${steps.length}</span>
       </div>
 
-      <div class="card-dots">${stepDotsHtml}</div>
+      <div class="lab-progress" role="tablist" aria-label="Lab progress">${stepDotsHtml}</div>
 
       <div class="lab-scroll" id="principle-card-box">
-        <div style="display:flex;flex-direction:column;gap:5px;padding:2px 2px 0;">
+        <header class="lab-intro">
           <div class="lab-kicker">${escHtml(step.kicker || `STEP ${ui.pStep + 1} OF ${steps.length}`)}</div>
-          <div class="lab-title">${escHtml(step.title || '')}</div>
-          ${step.sub ? `<div class="lab-sub">${fmtText(step.sub)}</div>` : ''}
-        </div>
+          <h2 class="lab-title">${escHtml(step.title || '')}</h2>
+          ${step.sub ? `<p class="lab-sub">${fmtText(step.sub)}</p>` : ''}
+        </header>
 
-        <div class="lab-stage">
+        <section class="lab-stage" data-scene="${escHtml(step.type || '')}">
           ${stageHtml}
-        </div>
+        </section>
 
         ${feedbackHtml}
         ${termsHtml}
       </div>
 
+      <div id="sel-queue-slot" style="flex-shrink:0;">${selBarHtml}</div>
+
       <div class="lab-bottom-bar">
-        <button class="sec-btn" id="p-prev" aria-label="Previous step" ${ui.pStep === 0 ? 'disabled' : ''}>←</button>
-        <button class="${ctaCls}" id="${ctaId}">${escHtml(ctaText)}</button>
+        <button type="button" class="lab-back-btn" id="p-prev" aria-label="Previous step" ${ui.pStep === 0 ? 'disabled' : ''}>←</button>
+        <button type="button" class="lab-cta-btn ${ctaToneCls}" id="${ctaId}">
+          <span class="lab-cta-label">${escHtml(ctaLabel)}</span>
+          ${hasTrailingArrow ? '<span class="lab-cta-arrow" aria-hidden="true">→</span>' : ''}
+        </button>
       </div>
     `;
   }
@@ -4000,6 +4584,8 @@
       `;
     }
 
+    const queueCount = (progress.termQueue || []).length;
+    const selBarHtml = renderSelQueueBarHtml();
     const activeLabIdx = findPrincipleTarget();
     const activeLabItem = list[activeLabIdx];
     const pRightHtml = p.archived && activeLabItem && !activeLabItem.archived
@@ -4011,6 +4597,9 @@
         <button class="dropdown-btn" id="open-principle-picker" style="${allDone ? 'border-color:rgba(16,185,129,0.6);' : ''}">
           <span class="dropdown-btn-label" style="${isDone ? 'color:var(--success);' : ''}">${p.archived ? '📦 ' : ''}${isDone ? '✓ ' : ''}${p.num} • ${p.title}</span>
           <span class="dropdown-caret">▾</span>
+        </button>
+        <button type="button" class="queue-pill-btn ${queueCount > 0 ? 'has-items' : ''}" id="open-queue-btn" title="Dig Deeper & Term Queue">
+          ${queueCount > 0 ? `✨ ${queueCount}` : '🔍'}
         </button>
         ${pRightHtml}
       </div>
@@ -4036,6 +4625,8 @@
         ${stepPillsHtml}
         ${contentBodyHtml}
       </div>
+
+      <div id="sel-queue-slot" style="flex-shrink:0;">${selBarHtml}</div>
 
       ${bottomBarHtml}
     `;
@@ -4069,6 +4660,7 @@
       ui.showSyncDrawer = false;
       ui.showQueueDrawer = false;
       ui.picker = null;
+      ui.selectedText = '';
       renderApp();
     });
 
@@ -4097,6 +4689,7 @@
       ui.picker = null;
       ui.showTimeDrawer = false;
       ui.showQueueDrawer = false;
+      ui.selectedText = '';
       ui.syncMsg = '';
       ui.showSyncDrawer = true;
       renderApp();
@@ -4137,11 +4730,8 @@
     });
     document.querySelectorAll('[data-toggle-term]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const decks = getAllDecks();
-        const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
-        const cards = getActiveCards();
-        const curCard = cards[ui.cardIdx] || null;
-        toggleQueuedTerm(btn.dataset.toggleTerm, curCard, curDeck);
+        const src = getCurrentQueueSource();
+        toggleQueuedTerm(btn.dataset.toggleTerm, src.card, src.deck);
         renderApp();
       });
     });
@@ -4153,11 +4743,8 @@
       const inputEl = document.getElementById('custom-term-input');
       const val = (inputEl ? inputEl.value : ui.queueCustomInput || '').trim();
       if (!val) return;
-      const decks = getAllDecks();
-      const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
-      const cards = getActiveCards();
-      const curCard = cards[ui.cardIdx] || null;
-      const added = addQueuedTerm(val, curCard, curDeck);
+      const src = getCurrentQueueSource();
+      const added = addQueuedTerm(val, src.card, src.deck);
       ui.queueCustomInput = '';
       ui.queueStatus = added ? `✓ Added "${val}" to queue.` : `"${val}" is already in your queue.`;
       ui.queueStatusKind = added ? 'ok' : '';
@@ -4200,6 +4787,7 @@
       ui.showSyncDrawer = false;
       ui.showQueueDrawer = false;
       ui.showUtilMenu = false;
+      ui.selectedText = '';
       ui.drawerTab = 'log';
       ui.showTimeDrawer = true;
       renderApp();
@@ -4276,6 +4864,7 @@
       saveProgress(false);
       ui.picker = null;
       ui.showTimeDrawer = false;
+      ui.selectedText = '';
       ui.syncMsg = '';
       ui.showSyncDrawer = true;
       renderApp();
@@ -4346,22 +4935,27 @@
 
     // Picker open / close / select handlers
     document.getElementById('open-deck-picker')?.addEventListener('click', () => {
+      ui.selectedText = '';
       ui.picker = 'deck';
       renderApp();
     });
     document.getElementById('open-duel-picker')?.addEventListener('click', () => {
+      ui.selectedText = '';
       ui.picker = 'duel';
       renderApp();
     });
     document.getElementById('open-quiz-picker')?.addEventListener('click', () => {
+      ui.selectedText = '';
       ui.picker = 'quiz';
       renderApp();
     });
     document.getElementById('open-trig-picker')?.addEventListener('click', () => {
+      ui.selectedText = '';
       ui.picker = 'trig';
       renderApp();
     });
     document.getElementById('open-principle-picker')?.addEventListener('click', () => {
+      ui.selectedText = '';
       ui.picker = 'principle';
       renderApp();
     });
@@ -4492,6 +5086,7 @@
       btn.addEventListener('click', () => {
         ui.pIdx = Number(btn.dataset.pickPrinciple);
         ui.pStep = 0;
+        ui.selectedText = '';
         ui.picker = null;
         renderApp();
         requestAnimationFrame(() => {
@@ -4541,45 +5136,48 @@
       btn.addEventListener('click', () => {
         ui.tab = btn.dataset.tab;
         ui.picker = null;
+        ui.selectedText = '';
+        try { window.getSelection()?.removeAllRanges(); } catch (_) {}
         ui.secLeft = 120;
         startQuizTimerIfNeeded();
         renderApp();
       });
     });
 
-    if (ui.tab === 'cards') {
-      document.getElementById('open-queue-btn')?.addEventListener('click', () => {
-        ui.picker = null;
-        ui.showUtilMenu = false;
-        ui.queueStatus = '';
-        ui.queueStatusKind = '';
-        ui.queueTab = (progress.termQueue && progress.termQueue.length > 0) ? 'queue' : 'card';
-        ui.showQueueDrawer = true;
-        renderApp();
-      });
+    document.getElementById('open-queue-btn')?.addEventListener('click', () => {
+      ui.selectedText = '';
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+      ui.picker = null;
+      ui.showUtilMenu = false;
+      ui.queueStatus = '';
+      ui.queueStatusKind = '';
+      ui.queueTab = (progress.termQueue && progress.termQueue.length > 0) ? 'queue' : 'card';
+      ui.showQueueDrawer = true;
+      renderApp();
+    });
 
+    const selQueueBtn = document.getElementById('queue-selected-btn');
+    if (selQueueBtn) {
+      selQueueBtn.addEventListener('mousedown', e => e.preventDefault());
+      selQueueBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        const term = ui.selectedText;
+        if (!term) return;
+        queueSelectedText(term);
+      });
+    }
+
+    if (ui.tab === 'cards') {
       document.getElementById('card-dig-deeper-btn')?.addEventListener('click', e => {
         e.stopPropagation();
+        ui.selectedText = '';
+        try { window.getSelection()?.removeAllRanges(); } catch (_) {}
         ui.picker = null;
         ui.showUtilMenu = false;
         ui.queueStatus = '';
         ui.queueStatusKind = '';
         ui.queueTab = 'card';
         ui.showQueueDrawer = true;
-        renderApp();
-      });
-
-      document.getElementById('queue-selected-btn')?.addEventListener('click', e => {
-        e.stopPropagation();
-        const term = ui.selectedText;
-        if (!term) return;
-        const decks = getAllDecks();
-        const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
-        const cards = getActiveCards();
-        const curCard = cards[ui.cardIdx] || null;
-        addQueuedTerm(term, curCard, curDeck);
-        ui.selectedText = '';
-        try { window.getSelection()?.removeAllRanges(); } catch (_) {}
         renderApp();
       });
 
@@ -4952,6 +5550,7 @@
         dot.addEventListener('click', () => {
           ui.pIdx = Number(dot.dataset.pdot);
           ui.pStep = 0;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         });
@@ -4962,6 +5561,7 @@
           const mode = btn.dataset.pview;
           if (mode === 'step' || mode === 'full') {
             ui.pView = mode;
+            ui.selectedText = '';
             renderApp();
             scrollPrincipleTop();
           }
@@ -4971,6 +5571,7 @@
       document.querySelectorAll('[data-pstep]').forEach(btn => {
         btn.addEventListener('click', () => {
           ui.pStep = Number(btn.dataset.pstep);
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         });
@@ -5009,6 +5610,7 @@
           const firstUnanswered = qs.findIndex(item => progress.answers[item.id] === undefined);
           ui.qIdx = firstUnanswered !== -1 ? firstUnanswered : 0;
           ui.secLeft = 120;
+          ui.selectedText = '';
           ui.tab = 'quiz';
           startQuizTimerIfNeeded();
           renderApp();
@@ -5041,6 +5643,7 @@
       document.getElementById('jump-active-principle-btn')?.addEventListener('click', () => {
         ui.pIdx = findPrincipleTarget();
         ui.pStep = 0;
+        ui.selectedText = '';
         renderApp();
         scrollPrincipleTop();
       });
@@ -5050,8 +5653,8 @@
       const curP = curList[ui.pIdx];
       if (curP && curP.lab && Array.isArray(curP.lab.steps)) {
         const curStepObj = curP.lab.steps[ui.pStep];
-        const key = `${curP.id}:${ui.pStep}`;
         const preserveScrollAndRender = () => {
+          ui.selectedText = '';
           const box = document.getElementById('principle-card-box');
           const stTop = box ? box.scrollTop : 0;
           renderApp();
@@ -5167,6 +5770,42 @@
           preserveScrollAndRender();
         });
 
+        document.querySelectorAll('[data-lab-token-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tid = btn.dataset.labTokenId;
+            const st = getLabStepState(curP.id, ui.pStep, { selectedId: (curStepObj && curStepObj.defaultSelectedId) || null });
+            st.selectedId = tid;
+            preserveScrollAndRender();
+          });
+        });
+
+        document.getElementById('lab-walk-next')?.addEventListener('click', () => {
+          if (!curStepObj || !Array.isArray(curStepObj.frames)) return;
+          const st = getLabStepState(curP.id, ui.pStep, { frameIdx: 0 });
+          if (st.frameIdx < curStepObj.frames.length - 1) {
+            st.frameIdx++;
+            preserveScrollAndRender();
+          }
+        });
+
+        document.getElementById('lab-walk-reset')?.addEventListener('click', () => {
+          const st = getLabStepState(curP.id, ui.pStep, { frameIdx: 0 });
+          st.frameIdx = 0;
+          preserveScrollAndRender();
+        });
+
+        document.querySelectorAll('[data-lab-walk-idx]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (!curStepObj || !Array.isArray(curStepObj.frames)) return;
+            const idx = Number(btn.dataset.labWalkIdx);
+            if (idx >= 0 && idx < curStepObj.frames.length) {
+              const st = getLabStepState(curP.id, ui.pStep, { frameIdx: 0 });
+              st.frameIdx = idx;
+              preserveScrollAndRender();
+            }
+          });
+        });
+
         document.querySelectorAll('[data-lab-term-idx]').forEach(btn => {
           btn.addEventListener('click', () => {
             const idx = Number(btn.dataset.labTermIdx);
@@ -5182,11 +5821,22 @@
           });
         });
 
+        document.querySelectorAll('[data-lab-queue-term]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const term = btn.dataset.labQueueTerm;
+            if (!term) return;
+            const src = getCurrentQueueSource();
+            toggleQueuedTerm(term, src.card, src.deck);
+            preserveScrollAndRender();
+          });
+        });
+
         document.getElementById('lab-replay-btn')?.addEventListener('click', () => {
           Object.keys(ui.labState || {}).forEach(k => {
             if (k.startsWith(`${curP.id}:`)) delete ui.labState[k];
           });
           ui.pStep = 0;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         });
@@ -5197,6 +5847,7 @@
         const maxStep = principleMaxStep(list[ui.pIdx]);
         if (ui.pStep < maxStep) {
           ui.pStep++;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         }
@@ -5208,6 +5859,7 @@
         if (cur && cur.lab) {
           if (ui.pStep > 0) {
             ui.pStep--;
+            ui.selectedText = '';
             renderApp();
             scrollPrincipleTop();
           }
@@ -5215,11 +5867,13 @@
         }
         if (ui.pView !== 'full' && ui.pStep > 0) {
           ui.pStep--;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         } else if (ui.pIdx > 0) {
           ui.pIdx--;
           ui.pStep = ui.pView !== 'full' ? principleMaxStep(list[ui.pIdx]) : 0;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         }
@@ -5230,6 +5884,7 @@
         if (ui.pIdx < list.length - 1) {
           ui.pIdx++;
           ui.pStep = 0;
+          ui.selectedText = '';
           renderApp();
           scrollPrincipleTop();
         }
@@ -5256,6 +5911,7 @@
           ui.pIdx++;
           ui.pStep = 0;
         }
+        ui.selectedText = '';
         renderApp();
         scrollPrincipleTop();
       });
@@ -5300,10 +5956,11 @@
       e.touches.length === 1 &&
       e.target.tagName !== 'INPUT' &&
       e.target.tagName !== 'TEXTAREA' &&
+      !(window.getSelection && window.getSelection().toString().trim().length > 0) &&
       e.touches[0].clientY < window.innerHeight * 0.55
     ) {
       const scroller = e.target.closest
-        ? e.target.closest('.scroll-pane, .flat-scroll-card, .duel-stage, .flashcard, .quiz-card, .lock-wrap')
+        ? e.target.closest('.scroll-pane, .flat-scroll-card, .lab-scroll, .duel-stage, .flashcard, .quiz-card, .lock-wrap')
         : null;
       if (!scroller || scroller.scrollTop <= 2) {
         ptrPossible = true;
@@ -5401,11 +6058,13 @@
         if (cur && cur.lab) {
           if (dx < 0 && ui.pStep < maxStep) {
             ui.pStep++;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
           } else if (dx > 0 && ui.pStep > 0) {
             ui.pStep--;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
@@ -5415,12 +6074,14 @@
         if (dx < 0) {
           if (ui.pView !== 'full' && ui.pStep < maxStep) {
             ui.pStep++;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
           } else if (ui.pIdx < list.length - 1) {
             ui.pIdx++;
             ui.pStep = 0;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
@@ -5428,12 +6089,14 @@
         } else if (dx > 0) {
           if (ui.pView !== 'full' && ui.pStep > 0) {
             ui.pStep--;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
           } else if (ui.pIdx > 0) {
             ui.pIdx--;
             ui.pStep = ui.pView !== 'full' ? principleMaxStep(list[ui.pIdx]) : 0;
+            ui.selectedText = '';
             renderApp();
             const box = document.getElementById('principle-card-box');
             if (box) box.scrollTop = 0;
@@ -5443,27 +6106,33 @@
     }
   }, { passive: true });
 
-  // Live non-destructive text-highlight bar on Cards tab
+  // Live non-destructive text-highlight bar on Cards and Principles tabs
   let selChangeTimer = null;
   function updateSelectionSlot() {
     const slot = document.getElementById('sel-queue-slot');
-    if (!slot || !DATA || ui.tab !== 'cards' || ui.showQueueDrawer || ui.showTimeDrawer || ui.showSyncDrawer || ui.picker) {
+    const isQueueTab = ui.tab === 'cards' || ui.tab === 'principles';
+    if (!slot || !DATA || !isQueueTab || ui.showQueueDrawer || ui.showTimeDrawer || ui.showSyncDrawer || ui.showUtilMenu || ui.picker) {
       ui.selectedText = '';
       if (slot) slot.innerHTML = '';
       return;
     }
     const sel = window.getSelection ? window.getSelection() : null;
     const raw = sel ? sel.toString().replace(/\s+/g, ' ').trim() : '';
-    const cardBox = document.getElementById('flashcard-box');
-    const anchorInCard = !!(sel && sel.anchorNode && cardBox && cardBox.contains(sel.anchorNode));
-    if (anchorInCard && raw.length >= 2 && raw.length <= 64) {
+    const box = document.getElementById(ui.tab === 'principles' ? 'principle-card-box' : 'flashcard-box');
+    const anchorNode = sel ? sel.anchorNode : null;
+    const anchorEl = anchorNode
+      ? (anchorNode.nodeType === 1 ? anchorNode : (anchorNode.parentElement || anchorNode.parentNode))
+      : null;
+    const ignoredEl = !!(anchorEl && anchorEl.closest && anchorEl.closest('button, svg'));
+    const anchorInBox = !!(anchorNode && box && box.contains(anchorNode) && !ignoredEl);
+    if (anchorInBox && raw.length >= 2 && raw.length <= 64) {
       ui.selectedText = raw;
       const preview = raw.slice(0, 34) + (raw.length > 34 ? '…' : '');
       const already = isTermQueued(raw);
       slot.innerHTML = `
         <div class="sel-queue-bar" id="sel-queue-bar">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Highlight: "${escHtml(preview)}"</span>
-          <button id="queue-selected-btn">${already ? '✓ Queued' : '+ Queue'}</button>
+          <button type="button" id="queue-selected-btn">${already ? '✓ Queued' : '+ Queue'}</button>
         </div>
       `;
       const btn = document.getElementById('queue-selected-btn');
@@ -5471,14 +6140,7 @@
         btn.addEventListener('mousedown', ev => ev.preventDefault());
         btn.addEventListener('click', ev => {
           ev.stopPropagation();
-          const decks = getAllDecks();
-          const curDeck = (typeof ui.deckIdx === 'number' && decks[ui.deckIdx]) ? decks[ui.deckIdx] : null;
-          const cards = getActiveCards();
-          const curCard = cards[ui.cardIdx] || null;
-          addQueuedTerm(raw, curCard, curDeck);
-          ui.selectedText = '';
-          try { window.getSelection()?.removeAllRanges(); } catch (_) {}
-          renderApp();
+          queueSelectedText(raw);
         });
       }
     } else if (ui.selectedText) {
@@ -5488,7 +6150,7 @@
   }
 
   document.addEventListener('selectionchange', () => {
-    if (!DATA || ui.tab !== 'cards') return;
+    if (!DATA || (ui.tab !== 'cards' && ui.tab !== 'principles')) return;
     clearTimeout(selChangeTimer);
     selChangeTimer = setTimeout(updateSelectionSlot, 120);
   });
