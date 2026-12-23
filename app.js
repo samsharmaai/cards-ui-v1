@@ -1685,14 +1685,51 @@
     const diag = computeDiagnostics();
     const prio = diag.secPriorityMap || {};
 
+    const groupIntoUnits = items => {
+      const units = [];
+      const pairIndex = {};
+      items.forEach(d => {
+        if (d.pairId) {
+          if (pairIndex[d.pairId] !== undefined) {
+            units[pairIndex[d.pairId]].push(d);
+          } else {
+            pairIndex[d.pairId] = units.length;
+            units.push([d]);
+          }
+        } else {
+          units.push([d]);
+        }
+      });
+      return units;
+    };
+
+    const packUnits = (seed, units, limit) => {
+      const out = [...seed];
+      const deferred = [];
+      for (const unit of units) {
+        if (out.length >= limit) break;
+        if (out.length + unit.length <= limit) {
+          out.push(...unit);
+        } else {
+          deferred.push(unit);
+        }
+      }
+      if (!out.length && deferred.length) {
+        out.push(...deferred[0].slice(0, limit));
+      }
+      return out;
+    };
+
     if (allowRefreshPass) {
       // Explicit post-mastery review pass weighted toward historically missed & weakest sections
-      const scored = all.map(d => {
-        const st = getItemStat('d', d.id);
-        const s = (prio[d.sec] || 20) + st.misses * 25 + Math.random() * 35;
-        return { d, s };
-      }).sort((a, b) => b.s - a.s);
-      ui.duelRoundIds = scored.slice(0, 10).map(x => x.d.id);
+      const units = groupIntoUnits(all).map(unit => {
+        const s = Math.max(...unit.map(d => {
+          const st = getItemStat('d', d.id);
+          return (prio[d.sec] || 20) + st.misses * 25;
+        })) + Math.random() * 35;
+        return { unit, s };
+      }).sort((a, b) => b.s - a.s).map(x => x.unit);
+      ui.duelRoundIds = packUnits([], units, 10).map(d => d.id);
       ui.duelIdx = 0;
       ui.duelSessionPicks = {};
       ui.duelRoundDone = false;
@@ -1704,19 +1741,19 @@
       .filter(d => !!progress.trickyDuels[d.id])
       .sort((a, b) => (getItemStat('d', a.id).lastAt || 0) - (getItemStat('d', b.id).lastAt || 0));
 
-    // Unseen items: hill-climb weighted toward weakest sections + light shuffle jitter
-    const unseen = all
-      .filter(d => !progress.doneDuels[d.id] && !progress.trickyDuels[d.id])
-      .map(d => ({ d, score: (prio[d.sec] || 20) + Math.random() * 22 }))
+    // Unseen items: group contrast pairs atomically so Part 1 -> Part 2 stay back-to-back
+    const unseenRaw = all.filter(d => !progress.doneDuels[d.id] && !progress.trickyDuels[d.id]);
+    const unseenUnits = groupIntoUnits(unseenRaw)
+      .map(unit => ({
+        unit,
+        score: Math.max(...unit.map(d => prio[d.sec] || 20)) + (unit.length > 1 ? 8 : 0) + Math.random() * 22
+      }))
       .sort((a, b) => b.score - a.score)
-      .map(x => x.d);
+      .map(x => x.unit);
 
     // STRICT NO-REPEAT: never mix already-mastered items into a round while unseen/tricky remain
-    const ordered = [
-      ...tricky.slice(0, 3),
-      ...unseen,
-      ...tricky.slice(3)
-    ].slice(0, 10);
+    const tailTrickyUnits = tricky.slice(3).map(d => [d]);
+    const ordered = packUnits(tricky.slice(0, 3), [...unseenUnits, ...tailTrickyUnits], 10);
 
     ui.duelRoundIds = ordered.map(d => d.id);
     ui.duelIdx = 0;
@@ -3105,12 +3142,18 @@
       }
     }
 
+    const isPairTwist = !!(d.pairId && ui.duelIdx > 0 && list[ui.duelIdx - 1] && list[ui.duelIdx - 1].pairId === d.pairId);
+    const pairPillHtml = isPairTwist
+      ? `<div class="duel-pair-pill">🔄 Same Case • 1 Twist</div>`
+      : '';
+
     return `
       ${topBarHtml}
       <div class="card-dots">${dotsHtml}</div>
 
       <div class="duel-stage">
         <div class="duel-prompt-card ${isMastered ? 'done-card' : ''}" id="duel-prompt-box">
+          ${pairPillHtml}
           <div class="duel-prompt-text">${fmtText(d.prompt)}</div>
         </div>
 
